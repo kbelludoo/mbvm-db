@@ -1,14 +1,15 @@
 ## MBVM CLI em Nim Puro
 import std/[os, strutils, times, monotimes]
-import csr, hdc, mbvm8k2
+import csr, hdc, mbvm8k2, slice
 
 proc printHelp() =
-  echo "⚡ MBVM-DB (Nim Core Engine v2.0 - --mm:orc)"
+  echo "⚡ MBVM-DB (Nim Core Engine v2.2 - --mm:orc)"
   echo "Uso: mbvm <comando> [argumentos]"
   echo ""
   echo "Comandos disponíveis:"
-  echo "  benchmark   Executa benchmarks do motor CSR e HDC 8K nativo"
-  echo "  version     Exibe versão e flags do compilador Nim"
+  echo "  benchmark               Executa benchmarks do motor CSR e HDC 8K nativo"
+  echo "  slice <simb> [prof]     Extrai subgrafo do símbolo em microssegundos"
+  echo "  version                 Exibe versão e flags do compilador Nim"
 
 proc runBenchmark() =
   echo "=== [MBVM-DB Nim Engine Benchmark] ==="
@@ -71,6 +72,34 @@ when isMainModule:
   case args[0]
   of "benchmark", "bench":
     runBenchmark()
+  of "slice":
+    if args.len < 2:
+      echo "Uso: mbvm slice <simbolo> [profundidade]"
+      quit(1)
+    let symName = args[1]
+    let depth = if args.len > 2: parseInt(args[2]) else: 2
+    
+    # Exemplo com grafo CSR nativo carregado
+    var eng = initSlicerEngine(10)
+    let s0 = SymbolEntry(id: 0, name: "traverseBFS", pkg: "csr", kind: "func", signature: "proc traverseBFS*(g: CSRGraph, startNode: int32, scratch: var ScratchBuffer, maxDepth: int): seq[int32]", fields: @[])
+    let s1 = SymbolEntry(id: 1, name: "CSRGraph", pkg: "csr", kind: "type", signature: "", fields: @["rowOffsets: seq[int32]", "colIndices: seq[int32]"])
+    let s2 = SymbolEntry(id: 2, name: "ScratchBuffer", pkg: "csr", kind: "type", signature: "", fields: @["visited: seq[bool]", "queue: seq[int32]"])
+    eng.addSymbol(s0)
+    eng.addSymbol(s1)
+    eng.addSymbol(s2)
+
+    var adj = newSeq[seq[GraphEdge]](3)
+    adj[0] = @[GraphEdge(target: 1, rel: RelDependency), GraphEdge(target: 2, rel: RelDependency)]
+    adj[1] = @[]
+    adj[2] = @[]
+    eng.graph = initCSRGraph(3, adj)
+
+    let t0 = getMonoTime()
+    let results = eng.slice(symName, maxDepth = depth)
+    let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
+    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", results.len, " símbolos)"
+    echo ""
+    echo formatSlice(results)
   of "version", "-v", "--version":
     echo "MBVM-DB Nim Engine v0.1.0"
     echo "Runtime: Nim ", NimVersion, " | MM: ORC | OS: Windows AMD64"
