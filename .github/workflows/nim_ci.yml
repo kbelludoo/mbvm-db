@@ -1,0 +1,29 @@
+name: MBVM-DB Pure Nim CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Nim
+        uses: jasonriddle/setup-nim-action@v1
+        with:
+          nim-version: '2.2.0'
+      - name: Compile MBVM CLI
+        run: nim c -d:release -o:mbvm src/mbvm.nim
+      - name: Run CSR Unit Tests
+        run: nim c -r tests/test_csr.nim
+      - name: Run HDC Unit Tests
+        run: nim c -r tests/test_hdc.nim
+      - name: Run Storage Unit Tests
+        run: nim c -r tests/test_storage.nim
+      - name: Run Slice Unit Tests
+        run: nim c -r tests/test_slice.nim
+      - name: Benchmark MBVM Engine
+        run: ./mbvm bench

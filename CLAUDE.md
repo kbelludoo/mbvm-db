@@ -1,4 +1,4 @@
-@CLAUDE:3.6.0%cli=claude%lang=go+rust%runtime=mbvm%mode=solo%engine=mbvm-db
+@CLAUDE:3.6.0%cli=claude%lang=nim2.2%runtime=mbvm%mode=solo%engine=mbvm
 
 ^claude {
   follow_AGENTS_mbvm!
@@ -8,35 +8,30 @@
 
 ^ops {
   solo_agent_execution!
-  dual_languages[go1.27,rust]!
+  language[nim2.2]!
+  memory_model[mm_orc]!
   single_ingestion_law!
-  mbvm_db_first[mbvm-db slice <db> <symbol/term> <depth>]!
-  never_read_raw_catalogs_or_protobufs!
-  codebase_mbvm_root!
+  mbvm_db_first[mbvm slice <db> <symbol/term> <depth>]!
+  never_read_raw_catalogs!
+  codebase_mbvm8k2_root!
   context_before_dump!
-  go_checks[go_vet,go_test_-race_-count=1_-v]!
-  rust_checks[cargo_clippy_--_-D_warnings,cargo_test_--all-features,no_unwrap]!
+  nim_checks[nim_check_src/mbvm.nim,nim_c_-r_tests/test_csr.nim,nim_c_-r_tests/test_storage.nim]!
   root_cause_first!
   targeted_minimal_diffs!
-  modern_stdlib[slog,slices,unique,iter]!
-  err_wrap_w_only!no_v_in_errors!
-  consumer_interfaces!
-  goroutine_leak_prevention[ctx_done_select]!
-  rust_errors[thiserror_or_anyhow]!
-  tokio_spawn_blocking_for_sync_io!
-  safety_comments_on_unsafe!
+  zero_alloc_traversals!
+  scratch_buffer_reuse!
+  mmap_binary_codecs!
   no_secrets!maskSecret()!
   max_loc_400!
   skills_mandatory!
-  hook[git_global_pre_commit]!
 }
 
 ^R0:mbvm_canonical!
 ^R1:solo_agent_only!
-^R8:dual_primary[go1.27,rust]!
+^R8:nim_primary[nim2.2,orc]!
 ^R10:compiler_as_truth!
 ^R12:root_cause_first!
-^R14:mbvm_db_slicing!
+^R14:mbvm_slicing!
 ^R15:mbvm_first!
 ^R21:mode=strict_solo!
-^R22:context_rich=per_project!engine=mbvm-db!subgraph_slice!codebase_mbvm!full_project_ast_map
+^R22:context_rich=per_project!engine=mbvm!subgraph_slice!codebase_mbvm8k2!full_project_ast_map

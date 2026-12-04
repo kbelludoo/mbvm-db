@@ -6,7 +6,7 @@ suite "MBVM-HDC-001: P0 Determinism & Oracle Verification":
 
   test "WyHash v3 64-bit matches independent oracle":
     let testStrings = @[
-      "", "a", "foo", "main.go", "func ProcessData(ctx context.Context) error",
+      "", "a", "foo", "main.nim", "proc ProcessData(ctx: Context): Error",
       "Very long string with lots of code and syntax to verify multi-block 16-byte wyhash loop behavior"
     ]
     for s in testStrings:

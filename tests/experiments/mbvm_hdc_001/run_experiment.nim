@@ -3,7 +3,7 @@
 ## - Scalability across D1 (1k), D2 (10k), D3 (100k), D4 (1M)
 ## - Timing: Serialization, Deserialization, MMap open, Cold search, Warm search
 ## - Collision analysis: min/mean/max Hamming distances and standard deviation
-## - Associative Retrieval: Recall@K against labeled Go function variations
+## - Associative Retrieval: Recall@K against labeled function variations
 ## - Generates JSON benchmark evidence for final report
 
 import std/[monotimes, times, os, streams, strutils, math, stats]
@@ -178,20 +178,20 @@ proc runAssociativeRetrievalTest(): string =
   echo ">>> Associative Semantic Retrieval & Recall@K"
   echo "=========================================="
 
-  # Labeled code repository of Go functions
+  # Labeled code repository of Nim procedures
   let corpus = @[
-    # Class 0: Goroutine worker with leakage (chan without close/drain)
-    (0, "func workerLeaky(ch chan int) { go func() { for v := range ch { println(v) } }() }"),
-    (0, "func backgroundRoutine(in chan int) { go func() { for x := range in { println(x) } }() }"), # Variant of 0
+    # Class 0: Routine worker with leakage
+    (0, "proc workerLeaky(ch: Channel[int]) = spawn (proc() = (for v in ch: echo v))"),
+    (0, "proc backgroundRoutine(inChan: Channel[int]) = spawn (proc() = (for x in inChan: echo x))"), # Variant of 0
     # Class 1: Safe HTTP Handler with Timeout
-    (1, "func handleRequest(w http.ResponseWriter, r *http.Request) { ctx, cancel := context.WithTimeout(r.Context(), time.Second); defer cancel(); req.WithContext(ctx) }"),
-    (1, "func serveHTTP(res http.ResponseWriter, req *http.Request) { ctx, cancel := context.WithTimeout(req.Context(), time.Second); defer cancel(); req.WithContext(ctx) }"), # Variant of 1
+    (1, "proc handleRequest(req: Request) = (let ctx = withTimeout(1000); defer: cancel(ctx); process(req))"),
+    (1, "proc serveHTTP(req: Request) = (let ctx = withTimeout(1000); defer: cancel(ctx); process(req))"), # Variant of 1
     # Class 2: Binary Search in Slice
-    (2, "func binarySearch(arr []int, target int) int { low := 0; high := len(arr) - 1; for low <= high { mid := (low + high) / 2; return mid }; return -1 }"),
-    (2, "func findIndex(list []int, val int) int { start := 0; end := len(list) - 1; for start <= end { m := (start + end) / 2; return m }; return -1 }"), # Variant of 2
-    # Class 3: Mutex Lock Critical Section
-    (3, "func updateCounter(mu *sync.Mutex, val *int) { mu.Lock(); defer mu.Unlock(); *val = *val + 1 }"),
-    (3, "func increment(lock *sync.Mutex, count *int) { lock.Lock(); defer lock.Unlock(); *count = *count + 1 }")  # Variant of 3
+    (2, "proc binarySearch(arr: seq[int], target: int): int = (var low = 0; var high = arr.len - 1; return mid)"),
+    (2, "proc findIndex(list: seq[int], val: int): int = (var start = 0; var last = list.len - 1; return m)"), # Variant of 2
+    # Class 3: Lock Critical Section
+    (3, "proc updateCounter(mu: var Lock, val: var int) = (withLock(mu): inc val)"),
+    (3, "proc increment(lock: var Lock, count: var int) = (withLock(lock): inc count)")  # Variant of 3
   ]
 
   var db = newSeq[HdcRecord](corpus.len)
@@ -205,10 +205,10 @@ proc runAssociativeRetrievalTest(): string =
 
   # Queries: Modified / perturbed versions
   let queries = @[
-    (0, "func leakedGoroutine(c chan int) { go func() { for n := range c { println(n) } }() }"),
-    (1, "func routerEndpoint(w http.ResponseWriter, r *http.Request) { ctx, cancel := context.WithTimeout(r.Context(), time.Second); defer cancel() }"),
-    (2, "func bsearch(elems []int, target int) int { l := 0; r := len(elems)-1; for l <= r { return l }; return -1 }"),
-    (3, "func add(m *sync.Mutex, v *int) { m.Lock(); defer m.Unlock(); *v++ }")
+    (0, "proc leakedRoutine(c: Channel[int]) = spawn (proc() = (for n in c: echo n))"),
+    (1, "proc routerEndpoint(req: Request) = (let ctx = withTimeout(1000); defer: cancel(ctx))"),
+    (2, "proc bsearch(elems: seq[int], target: int): int = (var l = 0; var r = elems.len - 1; return l)"),
+    (3, "proc add(m: var Lock, v: var int) = (withLock(m): inc v)")
   ]
 
   var recall1 = 0

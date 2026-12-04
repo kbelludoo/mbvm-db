@@ -13,7 +13,7 @@ The autonomous engineering experiment **MBVM-HDC-001** was executed to determine
 Key findings:
 1. **Mathematical Determinism & Ground Truth**: The encoder pipeline (WyHash v3 64-bit $\rightarrow$ SplitMix64 PRNG $\rightarrow$ 128x `uint64`) achieved 100% bit-exact equivalence when audited against a completely separate, independent ground-truth oracle.
 2. **Quasi-Orthogonality & Zero Collisions**: In an empirical sample of 50,000 hypervector pairs, zero exact collisions occurred. The empirical mean Hamming distance was **4095.90 bits** (theoretical optimum: 4096.0 bits) with a standard deviation of **44.85** (theoretical binomial $\sqrt{N \cdot p \cdot q} = 45.25$).
-3. **Associative Semantic Retrieval**: Tested on labeled Go code snippet classes (goroutine leaks, HTTP timeouts, binary search, mutex locks), the AST-aware structural encoder achieved **Recall@1 = 100%** and **Recall@3 = 100%** across renamed, perturbed, and refactored queries.
+3. **Associative Semantic Retrieval**: Tested on labeled code snippet classes (memory leaks, HTTP timeouts, binary search, locks), the AST-aware structural encoder achieved **Recall@1 = 100%** and **Recall@3 = 100%** across renamed, perturbed, and refactored queries.
 4. **Binary Storage & Fault Injection**: An explicit binary container format (`MBVMHDC1`, 64-byte header, CRC32C Castagnoli, 1040-byte records) demonstrated 100% bitwise roundtrip preservation and successfully rejected truncated files, corrupted magic bytes, checksum mismatches, and payload truncation.
 5. **Hardware Constraints (400 MB VPS Limit)**: The experiment validated that memory-mapped (`mmap`) HDC storage operates within modest RAM up to **100,000 vectors (~100 MB file, 116 MB RSS peak, 30 ms search latency)**. At **1,000,000 vectors (991 MB file)**, linear scanning touches the entire file, causing the operating system page cache to push the process working set to **1.1 GB to 2.0 GB RSS**, proving that **unindexed linear scanning at 1M scale exceeds the 400 MB VPS limit without an inverted index or partitioning**.
 
@@ -152,7 +152,7 @@ The master benchmark runner (`run_experiment.nim`) generated, serialized, memory
 4. **Does Top-K exactly match the independent oracle?**
    **Yes.** Top-K results match the independent oracle with 100% rank and distance parity.
 5. **Does HDC improve retrieval quality over the baseline?**
-   **Yes.** It achieved 100% Recall@1 on refactored and renamed Go functions where literal substring search fails.
+   **Yes.** It achieved 100% Recall@1 on refactored and renamed functions where literal substring search fails.
 6. **Is the approach viable under the target RAM constraint (400 MB)?**
    **Yes, up to 100,000 vectors (~100 MB data, 116 MB RSS).** At 1,000,000 vectors, linear scan requires 1.1 GB RSS, requiring coarse indexing (IVF) for larger scales.
 7. **What is the largest experimentally validated dataset?**

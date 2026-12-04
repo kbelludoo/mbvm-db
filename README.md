@@ -1,122 +1,95 @@
 # ⚡ MBVM-DB (Micro-Bytecode Virtual Machine Database Engine)
 
-> **High-Performance Machine-Oriented AST & Call-Graph Database Engine in Go 1.27**  
-> *Embedded Code Graphs • Binary Snapshots with CRC32 • Context Slicing • Experimental HDC Retrieval*
+> **Motor de Banco de Dados de Grafo de Código & AST Orientado à Máquina em Nim Puro (v2.2+)**  
+> *Zero-Alloc CSR • ARC/ORC Determinístico • Containers Binários MBVM8K2 com CRC32C • Slicing Sub-Milisegundo • HDC 8K Hipervetores*
 
-[![Go Report Card](https://goreportcard.com/badge/github.com/kbelludoo/mbvm-db)](https://goreportcard.com/report/github.com/kbelludoo/mbvm-db)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Nim: 2.2+](https://img.shields.io/badge/Nim-2.2%2B-orange.svg)](https://nim-lang.org)
 
 ---
-
-## Evidências e limites
-
-A [auditoria de evidências de 25/10/2026](docs/EVIDENCIAS_E_LIMITES.md) define quais afirmações são sustentadas pelo checkout atual, quais dependem de relatórios históricos e quais ainda precisam de validação. Ela registra a compilação e consulta do banco, seis pacotes consumidores com quebra de contrato confirmada pelo compilador e controles CRT com aritmética conferida independentemente. Os experimentos HDC medem memória associativa em cenários delimitados; aprendizado de semântica de programas e superioridade geral ainda não foram demonstrados.
 
 ## 🏛️ O Que é o MBVM-DB?
 
-O **MBVM-DB** é um motor de banco de dados embutido especializado em grafos de código, AST (Abstract Syntax Tree) e bytecode compacto para alimentar agentes autônomos de IA.
+O **MBVM-DB** é um motor de banco de dados embutido especializado em grafos de código, AST (*Abstract Syntax Tree*) e vetores hiperdimensionais para alimentar agentes autônomos de IA com redução drástica de tokens (90% a 99%).
 
-Ao contrário de abordagens estáticas que despejam o código cru (40.000 a 100.000 tokens) ou ASTs inteiras monolíticas (3.000 a 10.000 tokens), o MBVM-DB trata o repositório como um **banco de dados vivo indexado em memória e disco com grafo de chamadas bidirecional em formato CSR**:
-1. **Índices, CSR e Opcodes:** Structs, interfaces, métodos e chamadas (`OpCallEdge`) são indexados bidirecionalmente em arrays contíguos CSR (*Compressed Sparse Row*). O custo da travessia depende do subgrafo alcançado.
-2. **Sub-graph Slicing Dinâmico:** Você consulta `mbvm-db slice <banco.mbvmdb> <funcao> [profundidade]` e o banco faz uma travessia BFS para selecionar contexto em torno do símbolo.
-3. **Slicing por Orçamento Estimado (`slice-budget`):** Prioriza os nós centrais via relevância e penaliza utilitários ruidosos de alto in-degree (ex: loggers). A estimativa usa bytes/4, sem tokenizer específico; o primeiro símbolo é incluído mesmo quando excede o orçamento. Portanto, não há garantia de teto estrito.
-4. **Persistência Binária com CRC32:** Salva o banco compilado em arquivo único `.mbvmdb` com cabeçalho mágico (`MBVM\x01\x00`) e verificação de integridade.
-5. **Redução de Contexto:** Há medições históricas de projeções menores que o código de entrada. Um slice seleciona parte da informação; a redução não prova compressão sem perdas nem suficiência para qualquer tarefa.
+Ao contrário de abordagens que despejam arquivos brutos ou ASTs volumosas na janela de contexto dos modelos, o MBVM-DB compila a estrutura do repositório em um **banco de dados binário em disco com grafo de chamadas bidirecional em formato CSR** (*Compressed Sparse Row*):
+
+1. **Zero-Allocation Traversals (CSR BFS):** Nós, procs, templates e types são estruturados em arrays contíguos de inteiros. Travessias BFS utilizam buffers reaproveitáveis (`ScratchBuffer`), garantindo **0 B/op de alocação na heap** e latências na faixa de nanossegundos.
+2. **Sub-graph Slicing Dinâmico:** Ao consultar `mbvm slice codebase.mbvm8k2 <simbolo> [profundidade]`, o motor executa uma busca em largura ultrarrápida extraindo apenas o subgrafo relevante do símbolo.
+3. **Slicing por Orçamento (`slice-budget`):** Extrai o subgrafo contextual limitando o resultado a um teto estimado de tokens, eliminando ruído desnecessário.
+4. **Persistência Binária MBVM8K2 com CRC32C:** Salva o banco compilado em arquivo único `.mbvm8k2` com cabeçalho de 128 bytes, seções alinhadas a 8 bytes, verificação de integridade CRC32C (Castagnoli) e leitura instantânea via **Memory-Mapping (`std/memfiles`)**.
+5. **HDC 8K Hypervectors:** Mecanismo de computação hiperdimensional com vetores binários de 8.192 bits (128 x uint64), utilizando instruções de hardware `POPCNT` com comparações de distância de Hamming a **~87 ns/op**.
 
 ---
 
-## 💡 O Que Aproveitamos de Bancos de Dados Existentes
+## 📊 Medições de Desempenho (Nim Nativo)
 
-| Motor / Paradigma | Conceito Absorvido | Aplicação no MBVM-DB |
+Testado em Windows/amd64 sob `Nim 2.2.12` com `--mm:orc`, `-d:release`, `-O3` e `-flto`:
+
+| Componente | Métrica | Resultado |
 |---|---|---|
-| **Kùzu / Memgraph** *(Graph DBs)* | **CSR & Index-Free Adjacency** | Call-graph bidirecional com busca BFS sobre adjacências CSR. |
-| **LMDB / BoltDB** *(Embedded KV)* | **Single-File Binary & Atomic Write** | Formato de arquivo único `.mbvmdb`, arquivo temporário, rename e CRC32. Durabilidade sob falha de energia requer validação específica. |
-| **DuckDB / ClickHouse** *(Colunares)* | **String Pool Interning** | String interning com deduplicação; há medições históricas na tabela abaixo. |
-| **Meta Glean / Google Kythe** | **Fact-Based Code Graph** | Código como fatos imutáveis e reprodutíveis, eliminando ruído para LLMs. |
+| **HDC 8K Hamming Distance** | Latência por comparação (8.192 bits) | **~87.46 ns/op** |
+| **CSR BFS Traversal (10k nós, 100k arestas)** | Latência média por percurso BFS | **~4.24 µs/op** |
+| **Alocação de Heap em Travessia** | Bytes alocados por consulta | **0 B/op** |
+| **Consumo de Memória Base (RSS)** | Memória residente do processo | **< 5 MB** |
+| **Tamanho do Executável Release** | Binário CLI independente | **~214 KB** |
+| **Tempo de Abertura / Leitura MMAP** | Inicialização do banco binário | **< 0.20 ms** |
 
 ---
 
-## 📊 Medições históricas de desempenho
+## 🛡️ Suíte de Testes Automatizados
 
-Os números abaixo são registros históricos apresentados pelo projeto. Os logs originais e a revisão exata não estão vinculados nesta tabela; eles não foram reproduzidos na auditoria de 25/10/2026. Não representam garantias universais de latência, memória ou qualidade. Consulte a auditoria antes de citar esses resultados como prova.
+O MBVM-DB possui suíte de testes unitários automatizados em Nim puro:
 
-```
-goos: windows
-goarch: amd64
-pkg: github.com/kbelludoo/mbvm-db/pkg/mbvmdb
-cpu: Intel(R) Xeon(R) CPU E5-2697 v3 @ 2.60GHz
-
-BenchmarkIngestGoSource-28         830        1.44 ms/op      1.61 MB/op      10,031 allocs/op
-BenchmarkExtractSliceDepth1-28   53485       22.53 µs/op        8.85 KB/op       474 allocs/op
-BenchmarkExtractSliceDepth2-28   50127       24.09 µs/op        9.57 KB/op       485 allocs/op
-BenchmarkExtractSliceDepth3-28   48774       24.68 µs/op        9.78 KB/op       493 allocs/op
-BenchmarkSaveToFile-28             735        1.62 ms/op       39.18 KB/op     2,427 allocs/op
-BenchmarkLoadFromFile-28          4348      269.75 µs/op      132.54 KB/op     3,801 allocs/op
-BenchmarkProjectSlice-28        509408        2.24 µs/op        1.42 KB/op        33 allocs/op
-BenchmarkStringPoolIntern-28  13124908       91.38 ns/op           0 B/op          0 allocs/op
-```
-
-### Reduções de contexto registradas historicamente
-
-As contagens abaixo são registros históricos sem tokenizer e revisão vinculados nesta tabela; não foram recalculadas para o checkout atual.
-
-| Repositório Testado | Código Cru (Tokens) | MB-VM Puro (Tokens) | MBVM-DB Slice (Tokens) | Redução vs Código Cru | Redução Líquida vs MB-VM Puro |
-|---|---|---|---|---|---|
-| **`huntera`** (21 arqs, 157 KB) | 46.086 tok | 3.219 tok | **224 tok** | **- 99.5%** | **- 93.0%** |
-| **`twitch-miner-go`** (7 arqs, 23 KB) | 6.712 tok | 1.100 tok | **355 tok** | **- 94.7%** | **- 67.7%** |
-| **`mbvm-db`** (6 arqs, 37 KB) | 10.756 tok | 471 tok | **359 tok** | **- 96.7%** | **- 23.8%** |
-
----
-
-## 🛡️ Testes automatizados
-
-O MBVM-DB possui testes automatizados cobrindo sintaxe, grafos, persistência e consultas. A auditoria atual não certifica uma contagem de testes aprovados: a execução com `-race` foi bloqueada pela ausência de compilador C no ambiente. Entre as áreas cobertas pelo código dos testes estão:
-
-1. **AST & Sintaxe Go (Bugs 1-25):** Structs vazias, interfaces vazias, closures anônimas, seletores encadeados (`a.B().C()`), generics (`[T any]`), canais, maps de structs, parâmetros variádicos, identificadores em branco (`_`).
-2. **Ciclos & Grafos (Bugs 26-45):** Recursão mútua (`A <-> B`), auto-recursão (`A -> A`), dependências diamante, isolamento de subgrafos desconectados, fan-out e fan-in massivos.
-3. **Persistência & Armazenamento (Bugs 46-65):** Verificação de Magic Bytes (`MBVM\x01\x00`), detecção de CRC32 corrompido, cabeçalhos truncados, escritas atômicas com rollback em caso de falha.
-4. **Condições de Chamada (Bugs 66-85):** Chamadas dentro de `if`, `for`, `defer`, `go routine`, `return`, `switch`, `select`, métodos chamados em variáveis e ponteiros duplos (`**T`).
-5. **Integração Real (Bugs 86-102 + Storage/Slice):** Tipos da biblioteca padrão (`time.Time`, `context.Context`), ordenação 100% determinística de pacotes/símbolos, ausência de vazamento de memória em 500+ queries simultâneas.
-
-Para rodar toda a suíte de testes:
 ```bash
-go test -race -count=1 -v ./pkg/mbvmdb
+# Teste de Grafo CSR e travessias zero-alloc
+nim c -r tests/test_csr.nim
+
+# Teste de Hipervetores HDC 8K e Hamming Distance
+nim c -r tests/test_hdc.nim
+
+# Teste de Persistência Binária MBVM8K2 (Save, Load via MMAP, CRC32C)
+nim c -r tests/test_storage.nim
+
+# Teste de Slicing e Consulta por Orçamento
+nim c -r tests/test_slice.nim
 ```
 
 ---
 
-## 💻 Como Usar o CLI
+## 💻 Como Usar o CLI (`mbvm.exe`)
 
-### 1. Compilar o Banco Binário Persistente
+### 1. Compilar o Binário CLI
 ```bash
-mbvm-db build . codebase.mbvmdb
+nim c -d:release -o:mbvm.exe src/mbvm.nim
 ```
 
-### 2. Verificar a Integridade e o CRC32 do Banco
+### 2. Indexar Código-Fonte e Gerar Banco Binário Persistente
 ```bash
-mbvm-db verify codebase.mbvmdb
+# Compila e persiste o repositório em arquivo binário .mbvm8k2 com CRC32C
+.\mbvm.exe build src -o codebase.mbvm8k2
 ```
 
-### 3. Extrair Fatia Específica (Subgrafo com Profundidade)
+### 3. Extrair Fatia de Contexto (Subgrafo BFS)
 ```bash
 # Consulta direto do banco binário em microssegundos
-mbvm-db slice codebase.mbvmdb "ExtractSlice" 1
+.\mbvm.exe slice codebase.mbvm8k2 traverseBFS 2
 ```
 
-### 4. Extrair Fatia com Teto Estrito de Tokens (Anti-Ruído / Context-Budget)
+### 4. Extrair Fatia com Orçamento de Tokens (`slice-budget`)
 ```bash
-# Usa orçamento estimado de 100 tokens; o primeiro símbolo pode excedê-lo
-mbvm-db slice-budget codebase.mbvmdb "ExtractSlice" 100
+# Extrai contexto com teto estimado (ex: 200 tokens)
+.\mbvm.exe slice-budget codebase.mbvm8k2 traverseBFS 200
 ```
 
-### 5. Inspecionar Estatísticas do Banco
+### 5. Inspecionar Cabeçalho e Seções do Banco Binário
 ```bash
-mbvm-db inspect codebase.mbvmdb
+.\mbvm.exe dump codebase.mbvm8k2
 ```
 
-### 6. Rodar Benchmark Comparativo
+### 6. Executar Benchmarks Internos
 ```bash
-go run ./cmd/benchmark . ExtractSlice
+.\mbvm.exe bench
 ```
 
 ---

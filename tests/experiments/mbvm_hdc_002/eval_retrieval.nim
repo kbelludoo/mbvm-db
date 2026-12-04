@@ -33,40 +33,40 @@ type
 
 let HeldOutCorpus* = @[
   # Class 0: Channel Worker with Leaks
-  EvalSample(classId: 0, name: "workerLeak1", code: "func workerLeak1(c chan int) { go func() { for x := range c { process(x) } }() }", isDistractor: false),
-  EvalSample(classId: 0, name: "bgTaskLeak", code: "func bgTaskLeak(in chan int) { go func() { for msg := range in { handle(msg) } }() }", isDistractor: false),
-  EvalSample(classId: 0, name: "streamListener", code: "func streamListener(data chan int) { go func() { for item := range data { consume(item) } }() }", isDistractor: false),
-  EvalSample(classId: -1, name: "safeBufferedWorker", code: "func safeBufferedWorker(c chan int) { done := make(chan struct{}); defer close(done); select { case <-done: return } }", isDistractor: true), # Distractor for Class 0
+  EvalSample(classId: 0, name: "workerLeak1", code: "proc workerLeak1(c: Channel[int]) = spawn (proc() = (for x in c: process(x)))", isDistractor: false),
+  EvalSample(classId: 0, name: "bgTaskLeak", code: "proc bgTaskLeak(inChan: Channel[int]) = spawn (proc() = (for msg in inChan: handle(msg)))", isDistractor: false),
+  EvalSample(classId: 0, name: "streamListener", code: "proc streamListener(data: Channel[int]) = spawn (proc() = (for item in data: consume(item)))", isDistractor: false),
+  EvalSample(classId: -1, name: "safeBufferedWorker", code: "proc safeBufferedWorker(c: Channel[int]) = (var done: Channel[bool]; close(done))", isDistractor: true), # Distractor for Class 0
 
   # Class 1: HTTP Context Timeout
-  EvalSample(classId: 1, name: "handleWithTimeout", code: "func handleWithTimeout(w http.ResponseWriter, r *http.Request) { ctx, cancel := context.WithTimeout(r.Context(), time.Second); defer cancel(); r.WithContext(ctx) }", isDistractor: false),
-  EvalSample(classId: 1, name: "serveEndpoint", code: "func serveEndpoint(resp http.ResponseWriter, req *http.Request) { ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second); defer cancel(); req.WithContext(ctx) }", isDistractor: false),
-  EvalSample(classId: 1, name: "routeHandler", code: "func routeHandler(w http.ResponseWriter, req *http.Request) { c, canc := context.WithTimeout(req.Context(), 2*time.Second); defer canc(); req.WithContext(c) }", isDistractor: false),
-  EvalSample(classId: -1, name: "infiniteHandler", code: "func infiniteHandler(w http.ResponseWriter, r *http.Request) { for { w.Write([]byte(\"keep-alive\")) } }", isDistractor: true), # Distractor for Class 1
+  EvalSample(classId: 1, name: "handleWithTimeout", code: "proc handleWithTimeout(r: Request) = (let ctx = withTimeout(1000); defer: cancel(ctx); process(r))", isDistractor: false),
+  EvalSample(classId: 1, name: "serveEndpoint", code: "proc serveEndpoint(req: Request) = (let ctx = withTimeout(5000); defer: cancel(ctx); process(req))", isDistractor: false),
+  EvalSample(classId: 1, name: "routeHandler", code: "proc routeHandler(req: Request) = (let c = withTimeout(2000); defer: cancel(c); process(req))", isDistractor: false),
+  EvalSample(classId: -1, name: "infiniteHandler", code: "proc infiniteHandler(r: Request) = (while true: write(r, \"keep-alive\"))", isDistractor: true), # Distractor for Class 1
 
   # Class 2: Binary Search in Slice
-  EvalSample(classId: 2, name: "bsearch", code: "func bsearch(a []int, target int) int { low := 0; high := len(a) - 1; for low <= high { mid := (low + high) / 2; return mid }; return -1 }", isDistractor: false),
-  EvalSample(classId: 2, name: "findSortedIndex", code: "func findSortedIndex(arr []int, key int) int { l := 0; r := len(arr) - 1; for l <= r { m := (l + r) / 2; return m }; return -1 }", isDistractor: false),
-  EvalSample(classId: 2, name: "binaryPartition", code: "func binaryPartition(data []int, x int) int { start := 0; end := len(data) - 1; for start <= end { p := (start + end) / 2; return p }; return -1 }", isDistractor: false),
-  EvalSample(classId: -1, name: "linearScanArr", code: "func linearScanArr(a []int, target int) int { for i, val := range a { if val == target { return i } }; return -1 }", isDistractor: true), # Distractor for Class 2
+  EvalSample(classId: 2, name: "bsearch", code: "proc bsearch(a: seq[int], target: int): int = (var low = 0; var high = a.len - 1; return mid)", isDistractor: false),
+  EvalSample(classId: 2, name: "findSortedIndex", code: "proc findSortedIndex(arr: seq[int], key: int): int = (var l = 0; var r = arr.len - 1; return m)", isDistractor: false),
+  EvalSample(classId: 2, name: "binaryPartition", code: "proc binaryPartition(data: seq[int], x: int): int = (var start = 0; var last = data.len - 1; return p)", isDistractor: false),
+  EvalSample(classId: -1, name: "linearScanArr", code: "proc linearScanArr(a: seq[int], target: int): int = (for i, val in a: (if val == target: return i)); return -1", isDistractor: true), # Distractor for Class 2
 
   # Class 3: Mutex Critical Section
-  EvalSample(classId: 3, name: "safeIncrement", code: "func safeIncrement(mu *sync.Mutex, val *int) { mu.Lock(); defer mu.Unlock(); *val = *val + 1 }", isDistractor: false),
-  EvalSample(classId: 3, name: "atomicAdd", code: "func atomicAdd(lock *sync.Mutex, count *int) { lock.Lock(); defer lock.Unlock(); *count = *count + 1 }", isDistractor: false),
-  EvalSample(classId: 3, name: "updateProtectedCounter", code: "func updateProtectedCounter(m *sync.Mutex, c *int) { m.Lock(); defer m.Unlock(); *c = *c + 1 }", isDistractor: false),
-  EvalSample(classId: -1, name: "unsafeIncrement", code: "func unsafeIncrement(val *int) { *val = *val + 1 }", isDistractor: true), # Distractor for Class 3
+  EvalSample(classId: 3, name: "safeIncrement", code: "proc safeIncrement(mu: var Lock, val: var int) = (withLock(mu): inc val)", isDistractor: false),
+  EvalSample(classId: 3, name: "atomicAdd", code: "proc atomicAdd(lock: var Lock, count: var int) = (withLock(lock): inc count)", isDistractor: false),
+  EvalSample(classId: 3, name: "updateProtectedCounter", code: "proc updateProtectedCounter(m: var Lock, c: var int) = (withLock(m): inc c)", isDistractor: false),
+  EvalSample(classId: -1, name: "unsafeIncrement", code: "proc unsafeIncrement(val: var int) = (inc val)", isDistractor: true), # Distractor for Class 3
 
   # Class 4: Cryptographic Hashing & Salting
-  EvalSample(classId: 4, name: "hashPassword", code: "func hashPassword(pwd string, salt []byte) []byte { h := sha256.New(); h.Write(salt); h.Write([]byte(pwd)); return h.Sum(nil) }", isDistractor: false),
-  EvalSample(classId: 4, name: "computeDigest", code: "func computeDigest(secret string, s []byte) []byte { hasher := sha256.New(); hasher.Write(s); hasher.Write([]byte(secret)); return hasher.Sum(nil) }", isDistractor: false),
-  EvalSample(classId: 4, name: "saltedSha256", code: "func saltedSha256(raw string, nonce []byte) []byte { sh := sha256.New(); sh.Write(nonce); sh.Write([]byte(raw)); return sh.Sum(nil) }", isDistractor: false),
-  EvalSample(classId: -1, name: "plainCrc32", code: "func plainCrc32(data []byte) uint32 { return crc32.ChecksumIEEE(data) }", isDistractor: true), # Distractor for Class 4
+  EvalSample(classId: 4, name: "hashPassword", code: "proc hashPassword(pwd: string, salt: seq[byte]): seq[byte] = (var h = initSha256(); update(h, salt); return digest(h))", isDistractor: false),
+  EvalSample(classId: 4, name: "computeDigest", code: "proc computeDigest(secret: string, s: seq[byte]): seq[byte] = (var h = initSha256(); update(h, s); return digest(h))", isDistractor: false),
+  EvalSample(classId: 4, name: "saltedSha256", code: "proc saltedSha256(raw: string, nonce: seq[byte]): seq[byte] = (var h = initSha256(); update(h, nonce); return digest(h))", isDistractor: false),
+  EvalSample(classId: -1, name: "plainCrc32", code: "proc plainCrc32(data: seq[byte]): uint32 = crc32(data)", isDistractor: true), # Distractor for Class 4
 
   # Class 5: File & I/O Buffered Readers
-  EvalSample(classId: 5, name: "readFileBuffered", code: "func readFileBuffered(path string) ([]byte, error) { f, err := os.Open(path); if err != nil { return nil, err }; defer f.Close(); r := bufio.NewReader(f); return io.ReadAll(r) }", isDistractor: false),
-  EvalSample(classId: 5, name: "loadDiskFile", code: "func loadDiskFile(fname string) ([]byte, error) { file, err := os.Open(fname); if err != nil { return nil, err }; defer file.Close(); b := bufio.NewReader(file); return io.ReadAll(b) }", isDistractor: false),
-  EvalSample(classId: 5, name: "streamFileReader", code: "func streamFileReader(loc string) ([]byte, error) { fh, e := os.Open(loc); if e != nil { return nil, e }; defer fh.Close(); rd := bufio.NewReader(fh); return io.ReadAll(rd) }", isDistractor: false),
-  EvalSample(classId: -1, name: "deleteFileIfExists", code: "func deleteFileIfExists(path string) error { return os.Remove(path) }", isDistractor: true) # Distractor for Class 5
+  EvalSample(classId: 5, name: "readFileBuffered", code: "proc readFileBuffered(path: string): string = (var f = open(path); defer: close(f); return readAll(f))", isDistractor: false),
+  EvalSample(classId: 5, name: "loadDiskFile", code: "proc loadDiskFile(fname: string): string = (var file = open(fname); defer: close(file); return readAll(file))", isDistractor: false),
+  EvalSample(classId: 5, name: "streamFileReader", code: "proc streamFileReader(loc: string): string = (var fh = open(loc); defer: close(fh); return readAll(fh))", isDistractor: false),
+  EvalSample(classId: -1, name: "deleteFileIfExists", code: "proc deleteFileIfExists(path: string) = removeFile(path)", isDistractor: true) # Distractor for Class 5
 ]
 
 type
@@ -76,18 +76,18 @@ type
     lexicalTerms*: seq[string]
 
 let HeldOutQueries* = @[
-  # Query 0: Goroutine channel leak
-  HeldOutQuery(targetClassId: 0, queryCode: "func leakedChannelListener(ch chan int) { go func() { for msg := range ch { log(msg) } }() }", lexicalTerms: @["chan", "go func", "range"]),
+  # Query 0: Routine channel leak
+  HeldOutQuery(targetClassId: 0, queryCode: "proc leakedChannelListener(ch: Channel[int]) = spawn (proc() = (for msg in ch: log(msg)))", lexicalTerms: @["Channel", "spawn", "for"]),
   # Query 1: Context timeout HTTP handler
-  HeldOutQuery(targetClassId: 1, queryCode: "func timeoutHandler(writer http.ResponseWriter, request *http.Request) { ctx, cancel := context.WithTimeout(request.Context(), 10*time.Second); defer cancel() }", lexicalTerms: @["http.ResponseWriter", "context.WithTimeout", "defer cancel"]),
+  HeldOutQuery(targetClassId: 1, queryCode: "proc timeoutHandler(req: Request) = (let ctx = withTimeout(10000); defer: cancel(ctx))", lexicalTerms: @["withTimeout", "defer", "cancel"]),
   # Query 2: Binary search on integer slice
-  HeldOutQuery(targetClassId: 2, queryCode: "func binaryFind(items []int, searchKey int) int { left := 0; right := len(items)-1; for left <= right { center := (left + right)/2; return center }; return -1 }", lexicalTerms: @["len", "mid", "return -1"]),
+  HeldOutQuery(targetClassId: 2, queryCode: "proc binaryFind(items: seq[int], searchKey: int): int = (var left = 0; var right = items.len - 1; return center)", lexicalTerms: @["len", "mid", "return -1"]),
   # Query 3: Mutex protected increment
-  HeldOutQuery(targetClassId: 3, queryCode: "func threadSafeInc(mtx *sync.Mutex, counter *int) { mtx.Lock(); defer mtx.Unlock(); *counter++ }", lexicalTerms: @["sync.Mutex", "Lock", "Unlock"]),
+  HeldOutQuery(targetClassId: 3, queryCode: "proc threadSafeInc(mtx: var Lock, counter: var int) = (withLock(mtx): inc counter)", lexicalTerms: @["Lock", "withLock", "inc"]),
   # Query 4: Salted SHA256 hashing
-  HeldOutQuery(targetClassId: 4, queryCode: "func generateHash(key string, randomSalt []byte) []byte { d := sha256.New(); d.Write(randomSalt); d.Write([]byte(key)); return d.Sum(nil) }", lexicalTerms: @["sha256.New", "Sum", "Write"]),
+  HeldOutQuery(targetClassId: 4, queryCode: "proc generateHash(key: string, randomSalt: seq[byte]): seq[byte] = (var d = initSha256(); return digest(d))", lexicalTerms: @["initSha256", "digest", "update"]),
   # Query 5: Buffered reader from disk
-  HeldOutQuery(targetClassId: 5, queryCode: "func readAllBuffer(p string) ([]byte, error) { fd, err := os.Open(p); if err != nil { return nil, err }; defer fd.Close(); reader := bufio.NewReader(fd); return io.ReadAll(reader) }", lexicalTerms: @["os.Open", "bufio.NewReader", "io.ReadAll"])
+  HeldOutQuery(targetClassId: 5, queryCode: "proc readAllBuffer(p: string): string = (var fd = open(p); defer: close(fd); return readAll(fd))", lexicalTerms: @["open", "close", "readAll"])
 ]
 
 proc evaluateRetrieval*(): string =

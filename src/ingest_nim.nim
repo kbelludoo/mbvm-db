@@ -2,8 +2,8 @@
 ## Parses .nim files, extracts types, procs, funcs, templates, and call relationships,
 ## and compiles them into a native CSR graph and SlicerEngine without any external dependencies.
 
-import std/[os, strutils, sequtils, tables]
-import csr, slice
+import std/[os, strutils, tables]
+import csr, slice, mbvm8k2
 
 type
   NimSymbolKind* = enum

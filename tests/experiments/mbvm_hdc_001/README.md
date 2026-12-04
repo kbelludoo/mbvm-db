@@ -7,7 +7,7 @@ The goal is to implement, test, benchmark, and independently verify an 8,192-bit
 ## 2. Directory Layout
 ```
 tests/experiments/mbvm_hdc_001/
-  ├── encoder.nim          # P0: WyHash v3 64-bit + SplitMix64 + VSA operators + AST-aware Go tokenizer
+  ├── encoder.nim          # P0: WyHash v3 64-bit + SplitMix64 + VSA operators + AST-aware Nim tokenizer
   ├── storage.nim          # P1/P2: MBVMHDC1 binary container with CRC32C and corruption rejection
   ├── search.nim           # P3/P4: Linear scan Top-K and mmap (memfiles) zero-copy engine
   ├── run_experiment.nim   # P5: Master benchmark runner, RSS profiler, and evaluation suite

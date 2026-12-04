@@ -1,5 +1,5 @@
-## MBVM CLI em Nim Puro
-import std/[os, strutils, times, monotimes]
+## MBVM-DB CLI — Pure Nim Engine v2.2 (--mm:orc, zero-alloc)
+import std/[os, strutils, times, monotimes, tables]
 import csr, hdc, mbvm8k2, slice, ingest_nim
 
 proc printHelp() =
@@ -7,10 +7,12 @@ proc printHelp() =
   echo "Uso: mbvm <comando> [argumentos]"
   echo ""
   echo "Comandos disponíveis:"
-  echo "  build <dir>             Compila AST de arquivos .nim em subgrafo CSR nativo"
-  echo "  slice <simb> [prof]     Extrai subgrafo do símbolo em microssegundos"
-  echo "  benchmark               Executa benchmarks do motor CSR e HDC 8K nativo"
-  echo "  version                 Exibe versão e flags do compilador Nim"
+  echo "  build <dir> [-o <saida.mbvm8k2>] Compila código Nim em binário MBVM8K2 contendo CSR e símbolos"
+  echo "  slice [banco.mbvm8k2] <simb> [prof] Extrai subgrafo do símbolo em microssegundos"
+  echo "  slice-budget [banco] <simb> [tokens] Extrai contexto respeitando teto de tokens"
+  echo "  dump <banco.mbvm8k2>             Inspeciona seções, cabeçalho e estatísticas do arquivo binário"
+  echo "  benchmark, bench                 Executa benchmarks do motor CSR e HDC 8K nativo"
+  echo "  version                          Exibe versão e flags do compilador Nim"
 
 proc runBenchmark() =
   echo "=== [MBVM-DB Nim Engine Benchmark] ==="
@@ -64,6 +66,38 @@ proc runBenchmark() =
   echo "  • Latência de percurso CSR: ", csrPerOp.formatFloat(ffDecimal, 2), " ns/op"
   echo "  • Alocações na Heap: 0 B/op (buffer reutilizado via Scratch)"
 
+proc dumpDatabase(filePath: string) =
+  if not fileExists(filePath):
+    echo "Erro: arquivo não encontrado: ", filePath
+    quit(1)
+
+  var f = openMbvm8k2(filePath)
+  defer: f.close()
+
+  echo "⚡ MBVM8K2 Container Dump: ", filePath
+  echo "  • Versão do formato: ", f.header.major, ".", f.header.minor
+  echo "  • Tamanho do arquivo: ", f.header.fileLength, " bytes"
+  echo "  • Total de símbolos: ", f.header.symbolCount
+  echo "  • Total de seções: ", f.header.sectionCount
+  echo "  • Offset do diretório: ", f.header.directoryOffset
+  
+  var prod = ""
+  for b in f.header.producerFingerprint:
+    if b == 0: break
+    prod.add(chr(b))
+  echo "  • Fingerprint do produtor: ", prod
+  echo ""
+  echo "Seções catalogadas:"
+  for id, sec in f.sections:
+    let name = case id
+               of SecStrings.uint32: "SecStrings (Dicionário de Strings)"
+               of SecSymbols.uint32: "SecSymbols (Registros de Símbolos)"
+               of SecOutOffsets.uint32: "SecOutOffsets (Linhas CSR)"
+               of SecOutEdges.uint32: "SecOutEdges (Arestas CSR)"
+               else: "SecOutra (" & $id & ")"
+    echo "  [ID ", id, "] ", name
+    echo "    Offset: ", sec.offset, " | Tamanho: ", sec.length, " bytes | Itens: ", sec.itemCount, " | CRC32C: 0x", sec.crc32c.toHex(8)
+
 when isMainModule:
   let args = commandLineParams()
   if args.len == 0:
@@ -71,37 +105,107 @@ when isMainModule:
     quit(0)
 
   case args[0]
+  of "help", "-h", "--help":
+    printHelp()
+  of "version", "-v", "--version":
+    echo "MBVM-DB Nim Core Engine v2.2 (ORC, Zero-Alloc CSR, 8K HDC)"
+    echo "Compilado com Nim sob --mm:orc e otimização LTO"
+  of "benchmark", "bench":
+    runBenchmark()
+  of "dump":
+    if args.len < 2:
+      echo "Uso: mbvm dump <arquivo.mbvm8k2>"
+      quit(1)
+    dumpDatabase(args[1])
   of "build":
-    let targetDir = if args.len > 1: args[1] else: "."
+    var targetDir = "."
+    var outFile = "codebase.mbvm8k2"
+    var i = 1
+    while i < args.len:
+      if args[i] == "-o" and i + 1 < args.len:
+        outFile = args[i + 1]
+        i += 2
+      else:
+        targetDir = args[i]
+        inc i
+
     let t0 = getMonoTime()
     let engine = ingestNimDirectory(targetDir)
+    saveMbvm8k2(outFile, engine.symbols, engine.graph)
     let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
-    echo "⚡ [MBVM-NIM] Código Nim compilado em ", formatFloat(elapsedMs, ffDecimal, 2), " ms!"
-    echo "  • Diretório: ", targetDir
+    let fSize = getFileSize(outFile)
+
+    echo "⚡ [MBVM-NIM] Código compilado e persistido com sucesso!"
+    echo "  • Diretório fonte: ", targetDir
+    echo "  • Arquivo binário gerado: ", outFile, " (", fSize, " bytes)"
     echo "  • Símbolos Totais Indexados: ", engine.symbols.len
     echo "  • Nós no Grafo CSR: ", engine.graph.nodeCount
     echo "  • Arestas no Grafo CSR: ", engine.graph.edgeCount
-  of "benchmark", "bench":
-    runBenchmark()
+    echo "  • Tempo de compilação: ", formatFloat(elapsedMs, ffDecimal, 2), " ms"
   of "slice":
     if args.len < 2:
-      echo "Uso: mbvm slice <simbolo> [profundidade]"
+      echo "Uso: mbvm slice [banco.mbvm8k2] <simbolo> [profundidade]"
       quit(1)
-    let symName = args[1]
-    let depth = if args.len > 2: parseInt(args[2]) else: 2
-    
-    # Ingestão em tempo real de arquivos Nim locais
-    let engine = ingestNimDirectory("src")
 
+    var dbPath = ""
+    var symName = ""
+    var depth = 2
+
+    if args.len >= 3 and (args[1].endsWith(".mbvm8k2") or args[1].endsWith(".mbvmdb")):
+      dbPath = args[1]
+      symName = args[2]
+      if args.len >= 4: depth = parseInt(args[3])
+    else:
+      symName = args[1]
+      if args.len >= 3: depth = parseInt(args[2])
+      if fileExists("codebase.mbvm8k2"):
+        dbPath = "codebase.mbvm8k2"
+
+    var engine: SlicerEngine
     let t0 = getMonoTime()
+    if dbPath.len > 0 and fileExists(dbPath):
+      let loaded = loadMbvm8k2(dbPath)
+      engine = buildEngineFromLoaded(loaded)
+    else:
+      let targetDir = if dirExists("src"): "src" else: "."
+      engine = ingestNimDirectory(targetDir)
+
     let results = engine.slice(symName, maxDepth = depth)
     let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
-    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", results.len, " símbolos)"
-    echo ""
+    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", results.len, " símbolos encontrados)"
     echo formatSlice(results)
-  of "version", "-v", "--version":
-    echo "MBVM-DB Nim Engine v0.1.0"
-    echo "Runtime: Nim ", NimVersion, " | MM: ORC | OS: Windows AMD64"
+  of "slice-budget":
+    if args.len < 2:
+      echo "Uso: mbvm slice-budget [banco.mbvm8k2] <simbolo> [tokens]"
+      quit(1)
+
+    var dbPath = ""
+    var symName = ""
+    var budget = 400
+
+    if args.len >= 3 and (args[1].endsWith(".mbvm8k2") or args[1].endsWith(".mbvmdb")):
+      dbPath = args[1]
+      symName = args[2]
+      if args.len >= 4: budget = parseInt(args[3])
+    else:
+      symName = args[1]
+      if args.len >= 3: budget = parseInt(args[2])
+      if fileExists("codebase.mbvm8k2"):
+        dbPath = "codebase.mbvm8k2"
+
+    var engine: SlicerEngine
+    let t0 = getMonoTime()
+    if dbPath.len > 0 and fileExists(dbPath):
+      let loaded = loadMbvm8k2(dbPath)
+      engine = buildEngineFromLoaded(loaded)
+    else:
+      let targetDir = if dirExists("src"): "src" else: "."
+      engine = ingestNimDirectory(targetDir)
+
+    let results = engine.sliceBudget(symName, tokenBudget = budget)
+    let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
+    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado por orçamento (", budget, " tokens) em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", results.len, " símbolos)"
+    echo formatSlice(results)
   else:
     echo "Comando desconhecido: ", args[0]
     printHelp()

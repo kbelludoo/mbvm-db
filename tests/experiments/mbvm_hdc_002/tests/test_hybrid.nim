@@ -25,17 +25,17 @@ suite "MBVM-HDC-002: Phase 3 CSR Integration & Expansion Verification":
     let graph = initCSRGraph(4, adj)
 
     let symbols = @[
-      ResolvedSymbol(nodeId: 0, name: "HandleRequest", filePath: "server.go", line: 42),
-      ResolvedSymbol(nodeId: 1, name: "ValidateAuth", filePath: "auth.go", line: 15),
-      ResolvedSymbol(nodeId: 2, name: "DatabaseConn", filePath: "db.go", line: 100),
-      ResolvedSymbol(nodeId: 3, name: "TokenVerifier", filePath: "jwt.go", line: 55)
+      ResolvedSymbol(nodeId: 0, name: "HandleRequest", filePath: "server.nim", line: 42),
+      ResolvedSymbol(nodeId: 1, name: "ValidateAuth", filePath: "auth.nim", line: 15),
+      ResolvedSymbol(nodeId: 2, name: "DatabaseConn", filePath: "db.nim", line: 100),
+      ResolvedSymbol(nodeId: 3, name: "TokenVerifier", filePath: "jwt.nim", line: 55)
     ]
 
     # 2. HDC records encoding the snippets
-    let code0 = "func HandleRequest(w http.ResponseWriter, r *http.Request) { ValidateAuth(r); db := DatabaseConn() }"
-    let code1 = "func ValidateAuth(r *http.Request) { TokenVerifier(r.Header) }"
-    let code2 = "type DatabaseConn struct { conn net.Conn }"
-    let code3 = "func TokenVerifier(header string) bool { return true }"
+    let code0 = "proc HandleRequest(req: Request) = (ValidateAuth(req); let db = DatabaseConn())"
+    let code1 = "proc ValidateAuth(req: Request) = (TokenVerifier(req.header))"
+    let code2 = "type DatabaseConn = object (conn: Socket)"
+    let code3 = "proc TokenVerifier(header: string): bool = true"
 
     let hdcRecords = @[
       HdcRecord(id: 0, symbolId: 0, flags: 0, vector: encodeSnippet(code0)),
@@ -47,13 +47,13 @@ suite "MBVM-HDC-002: Phase 3 CSR Integration & Expansion Verification":
     let engine = initHybridEngine(graph, symbols, hdcRecords, clusterCount = 2)
 
     # 3. Query with a perturbed version of HandleRequest
-    let querySnippet = "func serveHTTP(res http.ResponseWriter, req *http.Request) { ValidateAuth(req); db := DatabaseConn() }"
+    let querySnippet = "proc serveHTTP(req: Request) = (ValidateAuth(req); let db = DatabaseConn())"
     let contexts = engine.queryAssociativeSymbolic(querySnippet, topK = 1, nprobe = 2)
 
     check contexts.len == 1
     let seed = contexts[0].seedSymbol
     check seed.name == "HandleRequest"
-    check seed.filePath == "server.go"
+    check seed.filePath == "server.nim"
 
     # Check that CSR relations were expanded without fabrication
     check contexts[0].callees.len == 1
