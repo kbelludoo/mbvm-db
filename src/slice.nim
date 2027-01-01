@@ -20,6 +20,7 @@ type
     symbols*: seq[SymbolEntry]
     sources*: seq[SourceRef]      ## parallel to symbols; may be shorter when loaded from disk
     nameToId*: Table[string, int32]
+    nameCounts*: Table[string, int]
     coverage*: ResolveStats
 
   SliceResult* = object
@@ -34,14 +35,19 @@ proc initSlicerEngine*(nodeCount: int): SlicerEngine =
   result.symbols = @[]
   result.sources = @[]
   result.nameToId = initTable[string, int32]()
+  result.nameCounts = initTable[string, int]()
 
 proc addSymbol*(eng: var SlicerEngine, sym: SymbolEntry) =
   eng.symbols.add(sym)
   let key = normalizeNimName(sym.name)
+  eng.nameCounts[key] = eng.nameCounts.getOrDefault(key) + 1
   if key notin eng.nameToId:
     eng.nameToId[key] = sym.id
   if sym.pkg.len > 0:
-    eng.nameToId[normalizeNimName(sym.pkg) & "." & key] = sym.id
+    let qkey = normalizeNimName(sym.pkg) & "." & key
+    eng.nameCounts[qkey] = eng.nameCounts.getOrDefault(qkey) + 1
+    if qkey notin eng.nameToId:
+      eng.nameToId[qkey] = sym.id
 
 proc buildEngineFromLoaded*(loaded: tuple[symbols: seq[SymbolEntry], graph: CSRGraph]): SlicerEngine =
   result = initSlicerEngine(loaded.symbols.len)
@@ -56,8 +62,13 @@ proc findSymbolId*(eng: SlicerEngine, targetSymbol: string): int32 =
   var key: string
   if parts.len == 2:
     key = normalizeNimName(parts[0]) & "." & normalizeNimName(parts[1])
-  else:
+  elif parts.len == 1:
     key = normalizeNimName(targetSymbol)
+  else:
+    return -1'i32
+  # Ambiguous root (overloads/homonyms) never picks first or last.
+  if eng.nameCounts.getOrDefault(key) != 1:
+    return -1'i32
   eng.nameToId.getOrDefault(key, -1'i32)
 
 proc estimateTokens*(sym: SymbolEntry): int =
@@ -73,6 +84,11 @@ proc sliceResult*(eng: SlicerEngine, targetSymbol: string,
   let rootId = eng.findSymbolId(targetSymbol)
   if rootId == -1:
     result.truncated = tokenBudget > 0
+    return
+  if tokenBudget > 0 and rootId >= 0 and rootId < eng.symbols.len and
+     estimateTokens(eng.symbols[rootId]) > tokenBudget:
+    # Root does not fit: empty even if a smaller descendant would.
+    result.truncated = true
     return
   var scratch = initScratch(eng.graph.nodeCount)
   let reachable = eng.graph.traverseBFS(rootId, scratch, maxDepth = maxDepth)
@@ -119,3 +135,4 @@ proc formatSlice*(res: SliceResult): string =
 
 proc formatSlice*(symbols: seq[SymbolEntry]): string =
   formatSlice(SliceResult(symbols: symbols))
+

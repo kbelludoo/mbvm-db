@@ -61,3 +61,31 @@ suite "callgraph issue18":
     check adj[0] == @[0'i32]
     check stats.edges == 1
     check stats.resolved == 2
+
+
+  test "true forward declaration does not consume next proc":
+    let (syms, adj, stats) = edgesOf(@[("a.nim", "a",
+      "proc leaf(x: int): int\nproc root(): int = leaf(7)\nproc leaf(x: int): int = x + 1\n")])
+    check syms.len == 3
+    check syms[0].name == "leaf"
+    check syms[0].calls.len == 0
+    check syms[1].name == "root"
+    check syms[1].lineStart == 2
+    check syms[2].name == "leaf"
+    # root calls leaf, but forward+definition are two candidates: ambiguous
+    check adj[1].len == 0
+    check stats.ambiguous == 1
+    check stats.resolved == 0
+
+  test "same-module and qualified overloads are ambiguous, no edge":
+    let files = @[
+      ("a.nim", "a", "proc helper(x: int): int = x\nproc helper(x: string): int = x.len\nproc useA(): int = helper(1)\n"),
+      ("c.nim", "c", "proc useQ(): int = a.helper(1)\nproc useU(): int = helper(1)\n")]
+    let (syms, adj, stats) = edgesOf(files)
+    check syms.len == 5
+    check adj[2].len == 0
+    check adj[3].len == 0
+    check adj[4].len == 0
+    check stats.ambiguous == 3
+    check stats.resolved == 0
+    check stats.edges == 0

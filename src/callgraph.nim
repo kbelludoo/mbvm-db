@@ -162,8 +162,21 @@ proc parseNimFile*(filePath, pkg, content: string): seq[ParsedSymbol] =
       var eqLine = -1
       var eqCol = -1
       var j = i
+      var stoppedAtDecl = false
       while j < lines.len:
         let l = lines[j]
+        if j > i:
+          # A bodyless forward declaration ends before the next declaration
+          # at the same (or outer) indentation. Never consume its '='.
+          let ls = l.strip()
+          if ls.len > 0 and indentOf(l) <= ind:
+            var nextDecl = ls == "type" or ls.startsWith("type ")
+            for k in declKinds:
+              if ls.startsWith(k & " ") or ls.startsWith(k & "\t"):
+                nextDecl = true
+            if nextDecl:
+              stoppedAtDecl = true
+              break
         var c = 0
         while c < l.len:
           case l[c]
@@ -206,9 +219,9 @@ proc parseNimFile*(filePath, pkg, content: string): seq[ParsedSymbol] =
       else:
         # forward declaration without body: still a symbol
         sym.signature = sigLines.join(" ")
-        sym.lineEnd = min(j + 1, lines.len)
+        sym.lineEnd = if stoppedAtDecl: j else: min(j + 1, lines.len)
         result.add(sym)
-        i = max(j + 1, i + 1)
+        i = if stoppedAtDecl: j else: max(j + 1, i + 1)
         continue
     if stripped == "type" or stripped.startsWith("type "):
       # type block: indented `Name* = object/enum/ref object/distinct`
@@ -253,22 +266,29 @@ proc resolveEdges*(symbols: seq[ParsedSymbol]):
       if cands.len == 0:
         inc result.stats.unknown
         continue
+      # Conservative: without semantic overload resolution, only an
+      # unequivocal single candidate may become an edge. Multiple
+      # overloads/homonyms in the qualified or same module are ambiguous.
       var chosen: seq[int] = @[]
       if call.qualifier.len > 0:
         let q = normalizeNimName(call.qualifier)
         for c in cands:
           if normalizeNimName(symbols[c].pkg) == q: chosen.add(c)
-      if chosen.len == 0:
+        if chosen.len == 0:
+          inc result.stats.unknown
+          continue
+      else:
         for c in cands:
           if symbols[c].pkg == s.pkg: chosen.add(c)
-      if chosen.len == 0 and cands.len == 1:
-        chosen = cands
-      if chosen.len == 0:
+        if chosen.len == 0 and cands.len == 1:
+          chosen = cands
+      if chosen.len != 1:
         inc result.stats.ambiguous
         continue
       inc result.stats.resolved
-      for c in chosen:
-        if int32(c) notin seen:
-          seen.incl(int32(c))
-          result.adj[idx].add(int32(c))
-          inc result.stats.edges
+      let c = chosen[0]
+      if int32(c) notin seen:
+        seen.incl(int32(c))
+        result.adj[idx].add(int32(c))
+        inc result.stats.edges
+

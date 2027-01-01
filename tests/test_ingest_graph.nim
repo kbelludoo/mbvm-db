@@ -35,3 +35,29 @@ suite "ingest graph issue18":
     check eng.findSymbolId("roo") == -1
     check eng.findSymbolId("a.root") >= 0
     check eng.findSymbolId("Root") == -1
+
+
+  test "ambiguous root and root-over-budget with smaller child":
+    let dir = createTempDir("mbvm18b_", "")
+    defer: removeDir(dir)
+    writeFile(dir / "a.nim",
+      "proc helper(x: int): int = x\n" &
+      "proc helper(x: string): int = x.len\n" &
+      "proc leaf(): int = 7\n" &
+      "proc rootWithLongSignature(argumentOne: int, argumentTwo: int, argumentThree: int): int =\n  leaf()\n")
+    let eng = ingestNimDirectory(dir)
+    check eng.findSymbolId("helper") == -1
+    check eng.findSymbolId("a.helper") == -1
+    check eng.sliceResult("helper").symbols.len == 0
+    check eng.sliceResult("a.helper").symbols.len == 0
+    let rootId = eng.findSymbolId("rootWithLongSignature")
+    check rootId >= 0
+    let rootCost = estimateTokens(eng.symbols[rootId])
+    let leafId = eng.findSymbolId("leaf")
+    let leafCost = estimateTokens(eng.symbols[leafId])
+    check rootCost > leafCost
+    let res = eng.sliceResult("rootWithLongSignature", maxDepth = 2,
+      tokenBudget = leafCost)
+    check res.symbols.len == 0
+    check res.truncated
+    check res.estimatedTokens == 0
