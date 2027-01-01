@@ -1,26 +1,47 @@
-## Slice and Query Engine in Pure Nim
-## Extends src/csr.nim and src/mbvm8k2.nim to perform zero-allocation symbol lookups,
-## type closure expansions, and budgeted context slicing without any external dependencies.
+## Slice and query engine in pure Nim (issue ai-coordination#18).
+## Slices are a lexical index view, NOT semantic equivalence: every result
+## carries coverage (resolved/ambiguous/unknown call sites) and source
+## path+lines so callers can fetch authorized excerpts and label honestly.
+## sliceBudget never exceeds its estimated-token ceiling: if even the root
+## does not fit, the result is empty and truncated=true.
 
 import std/[strutils, tables]
-import csr, mbvm8k2
-export mbvm8k2
+import csr, mbvm8k2, callgraph
+export mbvm8k2, callgraph
 
 type
+  SourceRef* = object
+    filePath*: string
+    lineStart*: int
+    lineEnd*: int
+
   SlicerEngine* = object
     graph*: CSRGraph
     symbols*: seq[SymbolEntry]
+    sources*: seq[SourceRef]      ## parallel to symbols; may be shorter when loaded from disk
     nameToId*: Table[string, int32]
+    coverage*: ResolveStats
+
+  SliceResult* = object
+    symbols*: seq[SymbolEntry]
+    sources*: seq[SourceRef]
+    estimatedTokens*: int
+    budget*: int                  ## 0 = unbounded slice()
+    truncated*: bool
+    coverage*: ResolveStats
 
 proc initSlicerEngine*(nodeCount: int): SlicerEngine =
   result.symbols = @[]
+  result.sources = @[]
   result.nameToId = initTable[string, int32]()
 
 proc addSymbol*(eng: var SlicerEngine, sym: SymbolEntry) =
   eng.symbols.add(sym)
-  eng.nameToId[sym.name.toLowerAscii] = sym.id
+  let key = normalizeNimName(sym.name)
+  if key notin eng.nameToId:
+    eng.nameToId[key] = sym.id
   if sym.pkg.len > 0:
-    eng.nameToId[(sym.pkg & "." & sym.name).toLowerAscii] = sym.id
+    eng.nameToId[normalizeNimName(sym.pkg) & "." & key] = sym.id
 
 proc buildEngineFromLoaded*(loaded: tuple[symbols: seq[SymbolEntry], graph: CSRGraph]): SlicerEngine =
   result = initSlicerEngine(loaded.symbols.len)
@@ -29,71 +50,72 @@ proc buildEngineFromLoaded*(loaded: tuple[symbols: seq[SymbolEntry], graph: CSRG
     result.addSymbol(sym)
 
 proc findSymbolId*(eng: SlicerEngine, targetSymbol: string): int32 =
-  let key = targetSymbol.toLowerAscii
-  if eng.nameToId.hasKey(key):
-    return eng.nameToId[key]
-  
-  # Fuzzy prefix or substring match
-  for k, id in eng.nameToId:
-    if key in k or k in key:
-      return id
-  return -1'i32
-
-proc slice*(eng: SlicerEngine, targetSymbol: string, maxDepth: int = 2): seq[SymbolEntry] =
-  let rootId = eng.findSymbolId(targetSymbol)
-  if rootId == -1:
-    return @[]
-
-  var scratch = initScratch(eng.graph.nodeCount)
-  let reachable = eng.graph.traverseBFS(rootId, scratch, maxDepth = maxDepth)
-  result = @[]
-  for r in reachable:
-    if r >= 0 and r < eng.symbols.len:
-      result.add(eng.symbols[r])
+  ## Exact Nim-normalized match only. No fuzzy substring guessing: a wrong
+  ## root silently poisons the whole slice.
+  let parts = targetSymbol.split('.')
+  var key: string
+  if parts.len == 2:
+    key = normalizeNimName(parts[0]) & "." & normalizeNimName(parts[1])
+  else:
+    key = normalizeNimName(targetSymbol)
+  eng.nameToId.getOrDefault(key, -1'i32)
 
 proc estimateTokens*(sym: SymbolEntry): int =
   var chars = sym.name.len + sym.signature.len + sym.pkg.len + 20
   for f in sym.fields:
     chars += f.len + 4
-  return max(5, chars div 4)
+  max(5, chars div 4)
 
-proc sliceBudget*(eng: SlicerEngine, targetSymbol: string, tokenBudget: int = 400): seq[SymbolEntry] =
+proc sliceResult*(eng: SlicerEngine, targetSymbol: string,
+                  maxDepth: int = 2, tokenBudget: int = 0): SliceResult =
+  result.budget = tokenBudget
+  result.coverage = eng.coverage
   let rootId = eng.findSymbolId(targetSymbol)
   if rootId == -1:
-    return @[]
-
+    result.truncated = tokenBudget > 0
+    return
   var scratch = initScratch(eng.graph.nodeCount)
-  let reachable = eng.graph.traverseBFS(rootId, scratch, maxDepth = 3)
-  
-  result = @[]
-  var currentTokens = 0
+  let reachable = eng.graph.traverseBFS(rootId, scratch, maxDepth = maxDepth)
   for r in reachable:
-    if r >= 0 and r < eng.symbols.len:
-      let sym = eng.symbols[r]
-      let cost = estimateTokens(sym)
-      if result.len > 0 and (currentTokens + cost) > tokenBudget:
-        break
-      result.add(sym)
-      currentTokens += cost
+    if r < 0 or r >= eng.symbols.len: continue
+    let sym = eng.symbols[r]
+    let cost = estimateTokens(sym)
+    if tokenBudget > 0 and result.estimatedTokens + cost > tokenBudget:
+      result.truncated = true
+      continue
+    result.symbols.add(sym)
+    result.sources.add(
+      if r < eng.sources.len: eng.sources[r] else: SourceRef())
+    result.estimatedTokens += cost
+
+proc slice*(eng: SlicerEngine, targetSymbol: string, maxDepth: int = 2): seq[SymbolEntry] =
+  eng.sliceResult(targetSymbol, maxDepth).symbols
+
+proc sliceBudget*(eng: SlicerEngine, targetSymbol: string, tokenBudget: int = 400): seq[SymbolEntry] =
+  eng.sliceResult(targetSymbol, maxDepth = 3, tokenBudget = tokenBudget).symbols
+
+proc formatSlice*(res: SliceResult): string =
+  if res.symbols.len == 0:
+    return "@MBVM:slice:empty budget=" & $res.budget &
+      " truncated=" & $res.truncated & "\n"
+  var lines = @["@MBVM:slice:target%mode=dynamic_slice coverage=lexical" &
+    " resolved=" & $res.coverage.resolved &
+    " ambiguous=" & $res.coverage.ambiguous &
+    " unknown=" & $res.coverage.unknown &
+    " est_tokens=" & $res.estimatedTokens &
+    " budget=" & $res.budget &
+    " truncated=" & $res.truncated]
+  for i, s in res.symbols:
+    let src = if i < res.sources.len and res.sources[i].filePath.len > 0:
+                " @" & res.sources[i].filePath & ":" &
+                  $res.sources[i].lineStart & "-" & $res.sources[i].lineEnd
+              else: ""
+    if s.kind == "type":
+      lines.add("  type " & s.name & " struct { " & s.fields.join(", ") & " }" & src)
+    else:
+      lines.add("  " & (if s.signature.len > 0: s.signature
+                          else: "proc " & s.name & "()") & src)
+  lines.join("\n") & "\n"
 
 proc formatSlice*(symbols: seq[SymbolEntry]): string =
-  if symbols.len == 0:
-    return "@MBVM:slice:empty\n"
-  
-  var lines: seq[string] = @["@MBVM:slice:target%mode=dynamic_slice\n"]
-  var byPkg = initTable[string, seq[SymbolEntry]]()
-  for s in symbols:
-    let p = if s.pkg.len > 0: s.pkg else: "main"
-    if not byPkg.hasKey(p):
-      byPkg[p] = @[]
-    byPkg[p].add(s)
-
-  for pkgName, symList in byPkg:
-    lines.add("📦 pkg " & pkgName)
-    for s in symList:
-      if s.kind == "type":
-        lines.add("  type " & s.name & " struct { " & s.fields.join(", ") & " }")
-      else:
-        lines.add("  " & (if s.signature.len > 0: s.signature else: "proc " & s.name & "()"))
-    lines.add("")
-  return lines.join("\n")
+  formatSlice(SliceResult(symbols: symbols))
