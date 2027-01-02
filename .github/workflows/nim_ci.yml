@@ -2,9 +2,9 @@ name: MBVM-DB Pure Nim CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, feature/nim-unified-engine ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, feature/nim-unified-engine ]
 
 permissions:
   contents: read
@@ -19,6 +19,8 @@ jobs:
         mode: [debug, release]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Setup Nim 2.4.4 from verified official release
         shell: bash
         run: |
@@ -30,7 +32,7 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/nim-2.4.4/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/nim-2.4.4/bin/nim" --version
-      - name: Compile CLI, run eight suites and smoke-test generated index
+      - name: Compile CLI, run core and experimental suites, smoke-test both index modes
         shell: bash
         env:
           MODE: ${{ matrix.mode }}
@@ -46,10 +48,27 @@ jobs:
             flags+=(-d:release)
           fi
           nim c "${flags[@]}" --nimcache:build/cache-cli -o:"$MBVM_BIN" src/mbvm.nim
-          for f in tests/test_*.nim; do
-            name="$(basename "$f" .nim)"
+          shopt -s globstar nullglob
+          test_files=(tests/**/test_*.nim)
+          if (( ${#test_files[@]} == 0 )); then
+            echo "No Nim tests found" >&2
+            exit 1
+          fi
+          echo "Running ${#test_files[@]} Nim test files ($MODE)"
+          for f in "${test_files[@]}"; do
+            name="${f#tests/}"
+            name="${name%.nim}"
+            name="${name//\//__}"
+            echo "::group::$f"
             nim c "${flags[@]}" --nimcache:build/cache-"$name" -o:build/bin/"$name" "$f"
             build/bin/"$name"
+            echo "::endgroup::"
           done
           "$MBVM_BIN" build sample_project -o build/sample_project.mbvm8k2
           "$MBVM_BIN" dump build/sample_project.mbvm8k2
+          "$MBVM_BIN" build-hybrid sample_project -o build/sample_hybrid.mbvm8k2
+          "$MBVM_BIN" query build/sample_hybrid.mbvm8k2 handleLogin 2 5 | tee build/query.log
+          grep -Fq "api.handleLogin" build/query.log
+          grep -Fq "callers: startServer" build/query.log
+          "$MBVM_BIN" bench-quant sample_project | tee build/bench-quant.log
+          grep -Fq "Recall@" build/bench-quant.log
