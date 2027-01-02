@@ -123,7 +123,7 @@ proc sliceResult*(eng: SlicerEngine, targetSymbol: string,
     result.truncated = true
     return
   var scratch = initScratch(eng.graph.nodeCount)
-  let reachable = eng.graph.traverseBFS(rootId, scratch, maxDepth = maxDepth)
+  let reachable {.cursor.} = eng.graph.traverseBFS(rootId, scratch, maxDepth = maxDepth)
   for r in reachable:
     if r < 0 or r >= eng.symbols.len: continue
     let sym = eng.symbols[r]

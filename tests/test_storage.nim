@@ -1,6 +1,6 @@
 ## Storage and Binary Container Unit Tests (MBVM8K2)
-import std/[unittest, os]
-import ../src/csr, ../src/mbvm8k2
+import std/[unittest, os, tables]
+import ../src/csr, ../src/mbvm8k2, ../src/hdc, ../src/ternary_encoder
 
 suite "MBVM8K2 Binary Container Tests":
   let testDbPath = "test_temp_container.mbvm8k2"
@@ -63,17 +63,32 @@ suite "MBVM8K2 Binary Container Tests":
     check loadedSymbols[1].kind == "proc"
     check loadedSymbols[2].name == "shutdown"
 
-    # 6. Verify CSR Graph parity
+    # 6. Verify CSR Graph parity (forward and reverse)
     check loadedGraph.nodeCount == 3
     check loadedGraph.edgeCount == 2
     check loadedGraph.rowOffsets == originalGraph.rowOffsets
     check loadedGraph.colIndices == originalGraph.colIndices
     check loadedGraph.relTypes == originalGraph.relTypes
+    check loadedGraph.inRowOffsets == originalGraph.inRowOffsets
+    check loadedGraph.inColIndices == originalGraph.inColIndices
+    check loadedGraph.inRelTypes == originalGraph.inRelTypes
 
-    # 7. Verify BFS Traversal parity
+    # 7. Verify BFS & Reverse BFS Traversal parity
     var scratch = initScratch(3)
     let path = loadedGraph.traverseBFS(0, scratch, maxDepth = 2)
     check path == @[0'i32, 1'i32, 2'i32]
+
+    var callerBuf: seq[int32]
+    loadedGraph.callers(1, callerBuf)
+    check callerBuf == @[0'i32]
+    let revPath = loadedGraph.traverseReverseBFS(2, scratch, maxDepth = 2)
+    check revPath == @[2'i32, 1'i32, 0'i32]
+
+    # Verify SecInOffsets (5) and SecInEdgeIds (6) persisted in directory
+    var f = openMbvm8k2(testDbPath)
+    defer: f.close()
+    check f.sections.hasKey(SecInOffsets.uint32)
+    check f.sections.hasKey(SecInEdgeIds.uint32)
 
   test "CRC32C deterministic verification":
     let data = [byte(1), 2, 3, 4, 5, 6, 7, 8]
@@ -81,3 +96,51 @@ suite "MBVM8K2 Binary Container Tests":
     let crc2 = crc32c(data)
     check crc1 == crc2
     check crc1 != 0
+
+  test "Save and Load Hybrid Associative MBVM8K2 sections":
+    let symbols = @[
+      SymbolEntry(id: 0, name: "HandleRequest", pkg: "srv", kind: "proc", signature: "proc HandleRequest()", fields: @[]),
+      SymbolEntry(id: 1, name: "ValidateAuth", pkg: "auth", kind: "proc", signature: "proc ValidateAuth()", fields: @[])
+    ]
+    var adj = newSeq[seq[GraphEdge]](2)
+    adj[0] = @[GraphEdge(target: 1, rel: RelCall)]
+    adj[1] = @[]
+    let g = initCSRGraph(2, adj)
+    let enc = initSharedTernaryEncoder()
+    let e0 = enc.encodeAll("HandleRequest auth")
+    let e1 = enc.encodeAll("ValidateAuth token")
+    let ivf = buildBinaryIvf(@[e0.bin, e1.bin], clusterCount = 2)
+    var h0, h1: Hypervector
+    h0[0] = 0x1234'u64
+    h1[0] = 0x5678'u64
+    let assoc = AssociativeData(
+      hdcVectors: @[h0, h1],
+      binFilters: @[e0.bin, e1.bin],
+      int8Embeddings: @[e0.i8, e1.i8],
+      ternaryWeights: serializeWeights(enc),
+      ivfCentroids: ivf.centroids,
+      ivfOffsets: ivf.offsets,
+      ivfPostings: ivf.postings
+    )
+    saveMbvm8k2Associative(testDbPath, symbols, g, assoc)
+    let loaded = loadMbvm8k2Associative(testDbPath)
+    check loaded.symbols.len == 2
+    check loaded.assoc.hdcVectors.len == 2
+    check loaded.assoc.hdcVectors[0][0] == 0x1234'u64
+    check loaded.assoc.hdcVectors[1][0] == 0x5678'u64
+    check loaded.assoc.binFilters == assoc.binFilters
+    check loaded.assoc.int8Embeddings == assoc.int8Embeddings
+    check loaded.assoc.ternaryWeights == assoc.ternaryWeights
+    check loaded.assoc.ivfCentroids == assoc.ivfCentroids
+    check loaded.assoc.ivfOffsets == assoc.ivfOffsets
+    check loaded.assoc.ivfPostings == assoc.ivfPostings
+    var callersBuf: seq[int32]
+    loaded.graph.callers(1, callersBuf)
+    check callersBuf == @[0'i32]
+
+    var f = openMbvm8k2(testDbPath)
+    defer: f.close()
+    check f.sections.hasKey(SecHDC.uint32)
+    check f.sections.hasKey(SecEmbeddings.uint32)
+    check f.sections.hasKey(SecTernary.uint32)
+    check f.sections.hasKey(SecIVF.uint32)

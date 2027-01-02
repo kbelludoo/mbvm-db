@@ -60,3 +60,33 @@ suite "MBVM-HDC-002: Phase 3 CSR Integration & Expansion Verification":
     check contexts[0].callees[0].name == "ValidateAuth"
     check contexts[0].directDependencies.len == 1
     check contexts[0].directDependencies[0].name == "DatabaseConn"
+    check contexts[0].callers.len == 0
+
+    # Depth 2 expansion from HandleRequest reaches TokenVerifier (HandleRequest -> ValidateAuth -> TokenVerifier)
+    var expandedNames: seq[string] = @[]
+    for sym in contexts[0].expandedNodes:
+      expandedNames.add(sym.name)
+    check "HandleRequest" in expandedNames
+    check "ValidateAuth" in expandedNames
+    check "DatabaseConn" in expandedNames
+    check "TokenVerifier" in expandedNames
+
+    # Depth 1 expansion must NOT reach TokenVerifier
+    let depth1Contexts = engine.queryAssociativeSymbolic(querySnippet, topK = 1, nprobe = 2, expansionDepth = 1)
+    check depth1Contexts.len == 1
+    var depth1Names: seq[string] = @[]
+    for sym in depth1Contexts[0].expandedNodes:
+      depth1Names.add(sym.name)
+    check "HandleRequest" in depth1Names
+    check "ValidateAuth" in depth1Names
+    check "DatabaseConn" in depth1Names
+    check "TokenVerifier" notin depth1Names
+
+    # Querying ValidateAuth must recover its caller HandleRequest (1 of 1)
+    let authContexts = engine.queryAssociativeSymbolic(code1, topK = 1, nprobe = 2, expansionDepth = 1)
+    check authContexts.len == 1
+    check authContexts[0].seedSymbol.name == "ValidateAuth"
+    check authContexts[0].callers.len == 1
+    check authContexts[0].callers[0].name == "HandleRequest"
+    check authContexts[0].callees.len == 1
+    check authContexts[0].callees[0].name == "TokenVerifier"

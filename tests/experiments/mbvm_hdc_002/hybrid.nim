@@ -27,6 +27,7 @@ type
     directDependencies*: seq[ResolvedSymbol]
     callers*: seq[ResolvedSymbol]
     callees*: seq[ResolvedSymbol]
+    expandedNodes*: seq[ResolvedSymbol]
 
   HybridEngine* = object
     csr*: CSRGraph
@@ -83,10 +84,11 @@ proc queryAssociativeSymbolic*(
       seedDistance: hit.distance,
       directDependencies: @[],
       callers: @[],
-      callees: @[]
+      callees: @[],
+      expandedNodes: @[]
     )
 
-    # Get immediate edges from CSR
+    # Get immediate outgoing edges from CSR
     var neighborBuf: seq[int32]
     e.csr.neighbors(nodeId, neighborBuf)
 
@@ -102,5 +104,19 @@ proc queryAssociativeSymbolic*(
           ctx.callees.add(targetSym)
         else:
           ctx.directDependencies.add(targetSym)
+
+    # Get incoming callers from reverse CSR
+    var callerBuf: seq[int32]
+    e.csr.callers(nodeId, callerBuf)
+    for callerId in callerBuf:
+      if e.symbolTable.hasKey(callerId):
+        ctx.callers.add(e.symbolTable[callerId])
+
+    # Expand transitively up to expansionDepth using forward CSR BFS
+    let depth = if expansionDepth < 0: 0 else: expansionDepth
+    let reached {.cursor.} = e.csr.traverseBFS(nodeId, scratch, maxDepth = depth)
+    for reachedId in reached:
+      if e.symbolTable.hasKey(reachedId):
+        ctx.expandedNodes.add(e.symbolTable[reachedId])
 
     result.add(ctx)
