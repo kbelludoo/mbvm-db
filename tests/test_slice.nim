@@ -45,9 +45,22 @@ suite "MBVM Slice Engine Tests":
     check resPkg.len == 1
     check resPkg[0].name == "handleRequest"
 
-    # 3. Fuzzy match
-    let resFuzzy = eng.slice("server", maxDepth = 1)
+    # 3. Fuzzy match, migrated explicitly (issue #18 review): slice()
+    # is exact-only so a substring can never silently become the root;
+    # the old fuzzy behaviour lives on as a candidate list the caller
+    # chooses from. Compatibility: same query still finds the symbols,
+    # it just no longer guesses which one is the root.
+    check eng.slice("server", maxDepth = 1).len == 0
+    let cands = eng.findFuzzyCandidates("server")
+    check cands.len >= 1
+    var candNames: seq[string] = @[]
+    for c in cands: candNames.add(c.name)
+    check "Server" in candNames
+    check "initServer" in candNames
+    # caller chooses an exact candidate, then slices it
+    let resFuzzy = eng.slice("Server", maxDepth = 1)
     check resFuzzy.len >= 1
+    check resFuzzy[0].name == "Server"
 
     # 4. Budget slice
     let resBudget = eng.sliceBudget("initServer", tokenBudget = 30)
