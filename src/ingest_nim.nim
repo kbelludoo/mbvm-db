@@ -55,6 +55,8 @@ proc ingestNimDirectory*(rootDir: string): SlicerEngine =
   let (adjIds, stats) = resolveEdges(parsed)
   result = initSlicerEngine(parsed.len)
   result.coverage = stats
+  result.coverageKnown = true
+  result.sourcesKnown = true
   var adj = newSeq[seq[GraphEdge]](parsed.len)
   for i, s in parsed:
     result.addSymbol(SymbolEntry(id: int32(i), name: s.name, pkg: s.pkg,

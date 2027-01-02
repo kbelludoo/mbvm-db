@@ -6,8 +6,8 @@
 ## texto) e um hash nome->id calculado sobre os bytes mapeados.
 ## SymbolEntry só é materializado para os nós que a consulta toca.
 
-import std/tables
-import csr, mbvm8k2
+import std/[tables, strutils]
+import csr, mbvm8k2, callgraph
 
 type
   LazyDb* = object
@@ -20,7 +20,8 @@ type
     rowOffsets: ptr UncheckedArray[int32]
     colIndices: ptr UncheckedArray[int32]
     nodeCount*: int
-    nameHash: Table[uint64, int32]
+    nameHash: Table[uint64, seq[int32]]  ## normalized name -> all ids
+    qualHash: Table[uint64, seq[int32]]  ## normalized pkg.name -> all ids
     visitedStamp: seq[int32]
     stamp: int32
 
@@ -33,6 +34,36 @@ proc fnv1a(data: pointer, len: int): uint64 {.inline.} =
 proc fnv1a(s: string): uint64 {.inline.} =
   if s.len == 0: return 14695981039346656037'u64
   fnv1a(unsafeAddr s[0], s.len)
+
+# Nim-normalized hashing/comparison directly over mapped bytes, same
+# semantics as the eager engine (callgraph.normalizeNimName): first
+# character case-sensitive, the rest ignores case and underscores.
+proc fnvNormalized(h: uint64, data: pointer, len: int): uint64 =
+  result = h
+  let p = cast[ptr UncheckedArray[byte]](data)
+  for i in 0 ..< len:
+    var b = p[i]
+    if i > 0:
+      if b == byte('_'): continue
+      if b >= byte('A') and b <= byte('Z'): b += 32
+    result = (result xor b.uint64) * 1099511628211'u64
+
+proc fnvNormalized(data: pointer, len: int): uint64 =
+  fnvNormalized(14695981039346656037'u64, data, len)
+
+proc equalNormalized(data: pointer, len: int, normalized: string): bool =
+  ## Compare mapped bytes against an already-normalized query string.
+  let p = cast[ptr UncheckedArray[byte]](data)
+  var qi = 0
+  for i in 0 ..< len:
+    var b = p[i]
+    if i > 0:
+      if b == byte('_'): continue
+      if b >= byte('A') and b <= byte('Z'): b += 32
+    if qi >= normalized.len or byte(normalized[qi]) != b:
+      return false
+    inc qi
+  qi == normalized.len
 
 proc strView(db: LazyDb, idx: int32): tuple[p: pointer, len: int] {.inline.} =
   let off = db.base + db.strSecOff + db.strOffsets[idx].uint
@@ -63,7 +94,8 @@ proc openLazy*(path: string): LazyDb =
   let symSec = secs[SecSymbols.uint32]
   result.symSecOff = uint(symSec.offset)
   result.symOffsets = newSeqOfCap[int32](symSec.itemCount.int)
-  result.nameHash = initTable[uint64, int32](symSec.itemCount.int * 2)
+  result.nameHash = initTable[uint64, seq[int32]](symSec.itemCount.int * 2)
+  result.qualHash = initTable[uint64, seq[int32]](symSec.itemCount.int * 2)
   off = 0
   for _ in 0 ..< symSec.itemCount.int:
     result.symOffsets.add off.int32
@@ -71,7 +103,14 @@ proc openLazy*(path: string): LazyDb =
       result.base + result.symSecOff + uint(off))
     let id = cast[int32](rec[0])
     let (p, l) = result.strView(rec[1].int32)
-    result.nameHash[fnv1a(p, l)] = id
+    # Every homonym is indexed; none silently overwrites another.
+    result.nameHash.mgetOrPut(fnvNormalized(p, l), @[]).add(id)
+    let (pp, pl) = result.strView(rec[2].int32)
+    if pl > 0:
+      var h = fnvNormalized(pp, pl)
+      h = (h xor byte('.').uint64) * 1099511628211'u64
+      h = fnvNormalized(h, p, l)
+      result.qualHash.mgetOrPut(h, @[]).add(id)
     off += (6 + rec[5].int).uint64 * 4
 
   # CSR direto do mmap, sem cópia.
@@ -87,14 +126,41 @@ proc openLazy*(path: string): LazyDb =
 proc close*(db: var LazyDb) = db.f.close()
 
 proc findId*(db: LazyDb, name: string): int32 =
-  result = db.nameHash.getOrDefault(fnv1a(name), -1)
-  if result >= 0:
-    # confirma contra colisão de hash comparando os bytes mapeados
+  ## Same semantics as the eager findSymbolId: exact Nim-normalized match
+  ## (first character case-sensitive, rest case/underscore-insensitive),
+  ## optional pkg.name qualifier, and an ambiguous homonym/overload
+  ## returns -1 instead of silently picking first or last.
+  let parts = name.split('.')
+  var ids: seq[int32]
+  var wantPkg = ""
+  var wantName: string
+  if parts.len == 2:
+    wantPkg = normalizeNimName(parts[0])
+    wantName = normalizeNimName(parts[1])
+    var h = fnv1a(wantPkg)
+    h = (h xor byte('.').uint64) * 1099511628211'u64
+    for c in wantName:
+      h = (h xor byte(c).uint64) * 1099511628211'u64
+    ids = db.qualHash.getOrDefault(h)
+  elif parts.len == 1:
+    wantName = normalizeNimName(name)
+    ids = db.nameHash.getOrDefault(fnv1a(wantName))
+  else:
+    return -1
+  var found = -1'i32
+  var matches = 0
+  for id in ids:
+    if id < 0 or id.int >= db.symOffsets.len: continue
     let rec = cast[ptr UncheckedArray[uint32]](
-      db.base + db.symSecOff + db.symOffsets[result].uint)
+      db.base + db.symSecOff + db.symOffsets[id].uint)
     let (p, l) = db.strView(rec[1].int32)
-    if l != name.len or (l > 0 and not equalMem(p, unsafeAddr name[0], l)):
-      return -1
+    if not equalNormalized(p, l, wantName): continue
+    if wantPkg.len > 0:
+      let (pp, pl) = db.strView(rec[2].int32)
+      if not equalNormalized(pp, pl, wantPkg): continue
+    inc matches
+    found = id
+  if matches != 1: -1'i32 else: found
 
 proc symbolAt*(db: LazyDb, id: int32): SymbolEntry =
   let rec = cast[ptr UncheckedArray[uint32]](

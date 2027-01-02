@@ -37,6 +37,34 @@ suite "ingest graph issue18":
     check eng.findSymbolId("Root") == -1
 
 
+  test "save/load: coverage and source unknown, never zero or invented":
+    let dir = createTempDir("mbvm18c_", "")
+    defer: removeDir(dir)
+    writeFile(dir / "a.nim",
+      "proc leaf(): int = 7\nproc root(): int =\n  leaf()\n")
+    let eng = ingestNimDirectory(dir)
+    let live = eng.sliceResult("root", maxDepth = 2)
+    check live.coverageKnown
+    check live.sourcesKnown
+    check live.coverage.resolved == 1
+    check live.sources.len == 2
+    let dbPath = dir / "codebase.mbvm8k2"
+    saveMbvm8k2(dbPath, eng.symbols, eng.graph)
+    let loadedEng = buildEngineFromLoaded(loadMbvm8k2(dbPath))
+    let loaded = loadedEng.sliceResult("root", maxDepth = 2)
+    check loaded.symbols.len == live.symbols.len
+    check not loaded.coverageKnown
+    check not loaded.sourcesKnown
+    let formatted = formatSlice(loaded)
+    check "coverage=unknown" in formatted
+    check "source=unknown" in formatted
+    check "resolved=0" notin formatted
+    check "a.nim" notin formatted
+    # fuzzy candidates explicit on loaded engine too, no root chosen
+    check loadedEng.sliceResult("roo").symbols.len == 0
+    check loadedEng.findFuzzyCandidates("roo").len == 1
+    check loadedEng.findFuzzyCandidates("roo")[0].name == "root"
+
   test "ambiguous root and root-over-budget with smaller child":
     let dir = createTempDir("mbvm18b_", "")
     defer: removeDir(dir)

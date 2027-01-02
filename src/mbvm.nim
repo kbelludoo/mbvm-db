@@ -8,8 +8,9 @@ proc printHelp() =
   echo ""
   echo "Comandos disponíveis:"
   echo "  build <dir> [-o <saida.mbvm8k2>] Compila código Nim em binário MBVM8K2 contendo CSR e símbolos"
-  echo "  slice [banco.mbvm8k2] <simb> [prof] Extrai subgrafo do símbolo em microssegundos"
+  echo "  slice [banco.mbvm8k2] <simb> [prof] Extrai subgrafo do símbolo exato (pkg.nome se ambíguo)"
   echo "  slice-budget [banco] <simb> [tokens] Extrai contexto respeitando teto de tokens"
+  echo "  candidates [banco] <trecho>     Lista candidatos fuzzy sem escolher raiz"
   echo "  dump <banco.mbvm8k2>             Inspeciona seções, cabeçalho e estatísticas do arquivo binário"
   echo "  benchmark, bench                 Executa benchmarks do motor CSR e HDC 8K nativo"
   echo "  version                          Exibe versão e flags do compilador Nim"
@@ -98,6 +99,22 @@ proc dumpDatabase(filePath: string) =
     echo "  [ID ", id, "] ", name
     echo "    Offset: ", sec.offset, " | Tamanho: ", sec.length, " bytes | Itens: ", sec.itemCount, " | CRC32C: 0x", sec.crc32c.toHex(8)
 
+proc loadEngine(dbPath: string): SlicerEngine =
+  if dbPath.len > 0 and fileExists(dbPath):
+    buildEngineFromLoaded(loadMbvm8k2(dbPath))
+  else:
+    ingestNimDirectory(if dirExists("src"): "src" else: ".")
+
+proc printCandidates(engine: SlicerEngine, query: string) =
+  ## Fuzzy is explicit and never chooses a root: list candidates so the
+  ## caller re-runs slice with an exact (qualified) name.
+  let cands = engine.findFuzzyCandidates(query)
+  if cands.len > 0:
+    echo "  Raiz exata não encontrada/ambígua. Candidatos fuzzy (nenhum escolhido):"
+    for c in cands:
+      echo "    ", (if c.pkg.len > 0: c.pkg & "." else: ""), c.name,
+        "  ", c.signature
+
 when isMainModule:
   let args = commandLineParams()
   if args.len == 0:
@@ -161,19 +178,14 @@ when isMainModule:
       if fileExists("codebase.mbvm8k2"):
         dbPath = "codebase.mbvm8k2"
 
-    var engine: SlicerEngine
     let t0 = getMonoTime()
-    if dbPath.len > 0 and fileExists(dbPath):
-      let loaded = loadMbvm8k2(dbPath)
-      engine = buildEngineFromLoaded(loaded)
-    else:
-      let targetDir = if dirExists("src"): "src" else: "."
-      engine = ingestNimDirectory(targetDir)
-
-    let results = engine.slice(symName, maxDepth = depth)
+    let engine = loadEngine(dbPath)
+    let res = engine.sliceResult(symName, maxDepth = depth)
     let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
-    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", results.len, " símbolos encontrados)"
-    echo formatSlice(results)
+    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", res.symbols.len, " símbolos encontrados)"
+    echo formatSlice(res)
+    if engine.findSymbolId(symName) == -1:
+      printCandidates(engine, symName)
   of "slice-budget":
     if args.len < 2:
       echo "Uso: mbvm slice-budget [banco.mbvm8k2] <simbolo> [tokens]"
@@ -193,19 +205,32 @@ when isMainModule:
       if fileExists("codebase.mbvm8k2"):
         dbPath = "codebase.mbvm8k2"
 
-    var engine: SlicerEngine
     let t0 = getMonoTime()
-    if dbPath.len > 0 and fileExists(dbPath):
-      let loaded = loadMbvm8k2(dbPath)
-      engine = buildEngineFromLoaded(loaded)
-    else:
-      let targetDir = if dirExists("src"): "src" else: "."
-      engine = ingestNimDirectory(targetDir)
-
-    let results = engine.sliceBudget(symName, tokenBudget = budget)
+    let engine = loadEngine(dbPath)
+    let res = engine.sliceResult(symName, maxDepth = 3, tokenBudget = budget)
     let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
-    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado por orçamento (", budget, " tokens) em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", results.len, " símbolos)"
-    echo formatSlice(results)
+    echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado por orçamento (", budget, " tokens) em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", res.symbols.len, " símbolos)"
+    echo formatSlice(res)
+    if engine.findSymbolId(symName) == -1:
+      printCandidates(engine, symName)
+  of "candidates":
+    if args.len < 2:
+      echo "Uso: mbvm candidates [banco.mbvm8k2] <trecho>"
+      quit(1)
+    var dbPath = ""
+    var query = args[1]
+    if args.len >= 3 and (args[1].endsWith(".mbvm8k2") or args[1].endsWith(".mbvmdb")):
+      dbPath = args[1]
+      query = args[2]
+    elif fileExists("codebase.mbvm8k2"):
+      dbPath = "codebase.mbvm8k2"
+    let engine = loadEngine(dbPath)
+    let cands = engine.findFuzzyCandidates(query)
+    echo "Candidatos fuzzy para '", query, "' (", cands.len,
+      ", nenhum escolhido; use slice com nome exato/qualificado):"
+    for c in cands:
+      echo "  ", (if c.pkg.len > 0: c.pkg & "." else: ""), c.name,
+        "  ", c.signature
   else:
     echo "Comando desconhecido: ", args[0]
     printHelp()

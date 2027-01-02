@@ -77,6 +77,63 @@ suite "callgraph issue18":
     check stats.ambiguous == 1
     check stats.resolved == 0
 
+  test "forward before top-level let: signature and lineEnd stay clean":
+    # Dot oracle fixture: executes leaf(top) == 10 in real Nim.
+    let (syms, adj, stats) = edgesOf(@[("a.nim", "a",
+      "proc leaf(x: int): int\nlet top = 9\n" &
+      "proc root(): int = leaf(top)\nproc leaf(x: int): int = x + 1\n")])
+    check syms.len == 4 - 1  # leaf fwd, root, leaf def; let is no symbol
+    check syms[0].signature == "proc leaf(x: int): int"
+    check "let" notin syms[0].signature
+    check syms[0].lineStart == 1
+    check syms[0].lineEnd == 1
+    check syms[0].calls.len == 0
+    check syms[1].name == "root"
+    check syms[1].lineStart == 3
+    # root -> leaf is ambiguous (forward + definition): no invented edge
+    check adj[1].len == 0
+    check stats.ambiguous == 1
+
+  test "forward signature never contains next proc or its body":
+    let (syms, _, _) = edgesOf(@[("a.nim", "a",
+      "proc leaf(x: int): int\nproc root(): int = leaf(7)\n")])
+    check syms.len == 2
+    check syms[0].signature == "proc leaf(x: int): int"
+    check "root" notin syms[0].signature
+    check syms[0].lineEnd == 1
+    check syms[1].lineStart == 2
+
+  test "global call after forward is not attributed to the forward":
+    let (syms, adj, stats) = edgesOf(@[("a.nim", "a",
+      "proc leaf(x: int): int\nlet top = leaf(9)\n" &
+      "proc leaf(x: int): int = x + 1\n")])
+    check syms.len == 2
+    check syms[0].signature == "proc leaf(x: int): int"
+    check syms[0].lineEnd == 1
+    check syms[0].calls.len == 0
+    check stats.callSites == 0
+    check adj[0].len == 0
+
+  test "forward stops at var/const/import/when/type top-level lines":
+    for stopLine in ["var top = 9", "const top = 9", "import std/os",
+                     "when true: discard", "type Top = int"]:
+      let (syms, _, _) = edgesOf(@[("a.nim", "a",
+        "proc leaf(x: int): int\n" & stopLine & "\n" &
+        "proc root(): int = 1\n")])
+      check syms[0].signature == "proc leaf(x: int): int"
+      check syms[0].lineEnd == 1
+      check syms[0].calls.len == 0
+
+  test "multiline forward signature keeps only its own lines":
+    let (syms, _, _) = edgesOf(@[("a.nim", "a",
+      "proc leaf(\n    x: int): int\nlet top = 9\n" &
+      "proc root(): int = 1\n")])
+    check syms[0].signature == "proc leaf( x: int): int"
+    check syms[0].lineStart == 1
+    check syms[0].lineEnd == 2
+    check syms[1].name == "root"
+    check syms[1].lineStart == 4
+
   test "same-module and qualified overloads are ambiguous, no edge":
     let files = @[
       ("a.nim", "a", "proc helper(x: int): int = x\nproc helper(x: string): int = x.len\nproc useA(): int = helper(1)\n"),

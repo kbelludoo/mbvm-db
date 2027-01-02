@@ -22,6 +22,9 @@ type
     nameToId*: Table[string, int32]
     nameCounts*: Table[string, int]
     coverage*: ResolveStats
+    coverageKnown*: bool   ## false when loaded from the persisted format,
+                           ## which stores no coverage: unknown is not zero
+    sourcesKnown*: bool    ## false when loaded: wire format has no paths
 
   SliceResult* = object
     symbols*: seq[SymbolEntry]
@@ -30,6 +33,8 @@ type
     budget*: int                  ## 0 = unbounded slice()
     truncated*: bool
     coverage*: ResolveStats
+    coverageKnown*: bool
+    sourcesKnown*: bool
 
 proc initSlicerEngine*(nodeCount: int): SlicerEngine =
   result.symbols = @[]
@@ -50,6 +55,9 @@ proc addSymbol*(eng: var SlicerEngine, sym: SymbolEntry) =
       eng.nameToId[qkey] = sym.id
 
 proc buildEngineFromLoaded*(loaded: tuple[symbols: seq[SymbolEntry], graph: CSRGraph]): SlicerEngine =
+  ## The persisted MBVM8K2 format (unchanged) stores symbols and graph
+  ## only: coverage and source paths are unknown after load, never zero
+  ## or invented. coverageKnown/sourcesKnown stay false.
   result = initSlicerEngine(loaded.symbols.len)
   result.graph = loaded.graph
   for sym in loaded.symbols:
@@ -71,6 +79,23 @@ proc findSymbolId*(eng: SlicerEngine, targetSymbol: string): int32 =
     return -1'i32
   eng.nameToId.getOrDefault(key, -1'i32)
 
+proc findFuzzyCandidates*(eng: SlicerEngine, query: string): seq[SymbolEntry] =
+  ## Explicit fuzzy search, kept from the pre-exact-lookup behaviour as a
+  ## candidate list only: substring match (case/underscore-insensitive)
+  ## over name and pkg.name. It never chooses a root; the caller picks an
+  ## exact (possibly qualified) name from the candidates and slices that.
+  ## Ambiguous homonyms all appear, in stored order.
+  var q = ""
+  for c in query:
+    if c != '_': q.add(c.toLowerAscii)
+  if q.len == 0: return
+  for sym in eng.symbols:
+    var hay = ""
+    for c in sym.pkg & "." & sym.name:
+      if c != '_': hay.add(c.toLowerAscii)
+    if q in hay:
+      result.add(sym)
+
 proc estimateTokens*(sym: SymbolEntry): int =
   var chars = sym.name.len + sym.signature.len + sym.pkg.len + 20
   for f in sym.fields:
@@ -81,6 +106,8 @@ proc sliceResult*(eng: SlicerEngine, targetSymbol: string,
                   maxDepth: int = 2, tokenBudget: int = 0): SliceResult =
   result.budget = tokenBudget
   result.coverage = eng.coverage
+  result.coverageKnown = eng.coverageKnown
+  result.sourcesKnown = eng.sourcesKnown
   let rootId = eng.findSymbolId(targetSymbol)
   if rootId == -1:
     result.truncated = tokenBudget > 0
@@ -110,14 +137,27 @@ proc slice*(eng: SlicerEngine, targetSymbol: string, maxDepth: int = 2): seq[Sym
 proc sliceBudget*(eng: SlicerEngine, targetSymbol: string, tokenBudget: int = 400): seq[SymbolEntry] =
   eng.sliceResult(targetSymbol, maxDepth = 3, tokenBudget = tokenBudget).symbols
 
+proc coverageLabel(res: SliceResult): string =
+  if res.coverageKnown:
+    "coverage=lexical resolved=" & $res.coverage.resolved &
+      " ambiguous=" & $res.coverage.ambiguous &
+      " unknown=" & $res.coverage.unknown
+  else:
+    # Persisted format carries no coverage: unknown, not resolved=0.
+    "coverage=unknown"
+
+proc sourceLabel(res: SliceResult): string =
+  if res.sourcesKnown: "source=known" else: "source=unknown"
+
 proc formatSlice*(res: SliceResult): string =
   if res.symbols.len == 0:
-    return "@MBVM:slice:empty budget=" & $res.budget &
+    return "@MBVM:slice:empty " & coverageLabel(res) &
+      " " & sourceLabel(res) &
+      " budget=" & $res.budget &
       " truncated=" & $res.truncated & "\n"
-  var lines = @["@MBVM:slice:target%mode=dynamic_slice coverage=lexical" &
-    " resolved=" & $res.coverage.resolved &
-    " ambiguous=" & $res.coverage.ambiguous &
-    " unknown=" & $res.coverage.unknown &
+  var lines = @["@MBVM:slice:target%mode=dynamic_slice " &
+    coverageLabel(res) &
+    " " & sourceLabel(res) &
     " est_tokens=" & $res.estimatedTokens &
     " budget=" & $res.budget &
     " truncated=" & $res.truncated]

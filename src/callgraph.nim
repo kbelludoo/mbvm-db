@@ -156,27 +156,39 @@ proc parseNimFile*(filePath, pkg, content: string): seq[ParsedSymbol] =
       let (name, _) = readIdent(stripped, matched.len)
       if name.len == 0:
         inc i; continue
-      # accumulate multiline signature until '=' at paren depth 0
+      # Accumulate a multiline signature until '=' at paren depth 0.
+      # A bodyless forward declaration ends before the next top-level
+      # statement/declaration (let/var/const/import/when/type/proc/...):
+      # that line is never appended to the signature, its '=' is never
+      # consumed, and calls in it are never attributed to the forward.
       var sigLines = @[stripped]
       var depth = 0
       var eqLine = -1
       var eqCol = -1
       var j = i
+      var lastSigLine = i
       var stoppedAtDecl = false
       while j < lines.len:
         let l = lines[j]
         if j > i:
-          # A bodyless forward declaration ends before the next declaration
-          # at the same (or outer) indentation. Never consume its '='.
           let ls = l.strip()
-          if ls.len > 0 and indentOf(l) <= ind:
-            var nextDecl = ls == "type" or ls.startsWith("type ")
-            for k in declKinds:
-              if ls.startsWith(k & " ") or ls.startsWith(k & "\t"):
-                nextDecl = true
-            if nextDecl:
+          if ls.len == 0:
+            if depth == 0:
               stoppedAtDecl = true
               break
+          elif indentOf(l) <= ind and depth == 0:
+            # Signature continuations at this indent start with a
+            # punctuation/pragma token, never with a bare identifier:
+            # `): int =`, `: int =`, `{.inline.} =`, `= body`.
+            # Effect annotations are the identifier exception.
+            let (firstWord, _) = readIdent(ls, 0)
+            const sigKeywords = ["raises", "tags", "forbids"]
+            if ls[0] notin {')', ']', '}', ',', ':', '{', '='} and
+               firstWord notin sigKeywords:
+              stoppedAtDecl = true
+              break
+          sigLines.add(ls)
+          lastSigLine = j
         var c = 0
         while c < l.len:
           case l[c]
@@ -191,15 +203,18 @@ proc parseNimFile*(filePath, pkg, content: string): seq[ParsedSymbol] =
           inc c
         if eqLine >= 0: break
         inc j
-        if j < lines.len: sigLines.add(lines[j].strip())
         if j - i > 40: break
       var sym = ParsedSymbol(kind: matched, name: name, pkg: pkg,
         filePath: filePath, lineStart: i + 1, lineEnd: i + 1)
       if eqLine >= 0:
-        var sig = sigLines.join(" ")
-        let eq = sig.rfind('=')
-        if eq > 0: sig = sig[0 ..< eq].strip()
-        sym.signature = sig
+        # Signature is exactly the lines up to the '=' column; a default
+        # value '=' inside the parameters cannot truncate it either.
+        var parts: seq[string] = @[]
+        for k in i ..< eqLine:
+          parts.add(lines[k].strip())
+        parts.add(lines[eqLine][0 ..< eqCol].strip())
+        sym.signature = parts.join(" ").strip()
+        sym.lineEnd = eqLine + 1
         # same-line body after '='
         let rest = lines[eqLine][eqCol + 1 .. ^1]
         if rest.strip().len > 0:
@@ -217,11 +232,12 @@ proc parseNimFile*(filePath, pkg, content: string): seq[ParsedSymbol] =
         i = max(b, i + 1)
         continue
       else:
-        # forward declaration without body: still a symbol
+        # Forward declaration without body: still a symbol. Its signature
+        # and lineEnd cover only its own lines, never the next statement.
         sym.signature = sigLines.join(" ")
-        sym.lineEnd = if stoppedAtDecl: j else: min(j + 1, lines.len)
+        sym.lineEnd = lastSigLine + 1
         result.add(sym)
-        i = if stoppedAtDecl: j else: max(j + 1, i + 1)
+        i = if stoppedAtDecl: j else: max(j, i + 1)
         continue
     if stripped == "type" or stripped.startsWith("type "):
       # type block: indented `Name* = object/enum/ref object/distinct`
