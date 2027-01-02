@@ -9,21 +9,36 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [debug, release]
     steps:
       - uses: actions/checkout@v4
       - name: Setup Nim
         uses: jasonriddle/setup-nim-action@v1
         with:
-          nim-version: '2.2.0'
-      - name: Compile MBVM CLI
-        run: nim c -d:release -o:mbvm src/mbvm.nim
-      - name: Run CSR Unit Tests
-        run: nim c -r tests/test_csr.nim
-      - name: Run HDC Unit Tests
-        run: nim c -r tests/test_hdc.nim
-      - name: Run Storage Unit Tests
-        run: nim c -r tests/test_storage.nim
-      - name: Run Slice Unit Tests
-        run: nim c -r tests/test_slice.nim
-      - name: Benchmark MBVM Engine
-        run: ./mbvm bench
+          nim-version: '2.4.4'
+      - name: Compile CLI, run eight suites and smoke-test generated index
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/bin build/tmp
+          export TMPDIR="$PWD/build/tmp"
+          export MBVM_BIN="$PWD/build/bin/mbvm"
+          flags=(--skipUserCfg --mm:orc)
+          if [ "$MODE" = debug ]; then
+            flags+=(--skipParentCfg --skipProjCfg)
+          else
+            flags+=(-d:release)
+          fi
+          nim c "${flags[@]}" --nimcache:build/cache-cli -o:"$MBVM_BIN" src/mbvm.nim
+          for f in tests/test_*.nim; do
+            name="$(basename "$f" .nim)"
+            nim c "${flags[@]}" --nimcache:build/cache-"$name" -o:build/bin/"$name" "$f"
+            build/bin/"$name"
+          done
+          "$MBVM_BIN" build sample_project -o build/sample_project.mbvm8k2
+          "$MBVM_BIN" dump build/sample_project.mbvm8k2
