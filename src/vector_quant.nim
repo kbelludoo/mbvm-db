@@ -22,8 +22,9 @@ type
 
   SearchHit* = object
     idx*: int
-    score*: int
+    score*: int       ## Raw INT8 dot product (diagnostic, not ranking metric).
     hamming*: int
+    similarity*: float64 ## Cosine of the quantized vectors.
 
 proc quantizeBinary768*(v: openArray[float32]): Binary768 =
   ## Sign quantization: bit is 1 when v[i] >= 0, else 0.
@@ -114,6 +115,35 @@ proc dotInt8*(a, b: Int8Vec768): int {.inline.} =
     sum += int(a[i]) * int(b[i])
   result = sum
 
+proc int8Metrics(a, b: Int8Vec768): tuple[raw: int, similarity: float64] =
+  ## Per-vector max-abs quantization changes scale independently. Cosine
+  ## cancels these scales; raw dot products cannot rank candidates reliably.
+  var dot, na, nb: int
+  for i in 0 ..< EmbDim:
+    let x = int(a[i])
+    let y = int(b[i])
+    dot += x * y
+    na += x * x
+    nb += y * y
+  result.raw = dot
+  if na > 0 and nb > 0:
+    result.similarity = float64(dot) / (sqrt(float64(na)) * sqrt(float64(nb)))
+
+proc cosineInt8*(a, b: Int8Vec768): float64 =
+  ## Returns zero for a zero vector, in line with cosineFloat.
+  int8Metrics(a, b).similarity
+
+proc makeInt8Hit*(q, candidate: Int8Vec768, idx, hamming: int): SearchHit =
+  let metrics = int8Metrics(q, candidate)
+  SearchHit(idx: idx, score: metrics.raw, hamming: hamming,
+            similarity: metrics.similarity)
+
+proc compareSearchHits*(a, b: SearchHit): int =
+  ## Consistent order in both flat and IVF reranking.
+  result = cmp(b.similarity, a.similarity)
+  if result == 0: result = cmp(a.hamming, b.hamming)
+  if result == 0: result = cmp(a.idx, b.idx)
+
 proc cosineFloat*(a, b: openArray[float32]): float64 =
   let lim = min(a.len, b.len)
   var dot = 0.0
@@ -138,7 +168,7 @@ proc searchBinaryFilterInt8Rerank*(
   shortlistSize: int = 100
 ): seq[SearchHit] =
   ## Stage 1: scan 96-byte binary filters to pick top `shortlistSize` candidates.
-  ## Stage 2: rerank shortlisted candidates with exact INT8 dot product.
+  ## Stage 2: rerank by cosine similarity of the INT8 vectors.
   let n = min(binCorpus.len, i8Corpus.len)
   if n == 0 or topK <= 0:
     return @[]
@@ -159,18 +189,8 @@ proc searchBinaryFilterInt8Rerank*(
   var ranked = newSeq[SearchHit](sl)
   for i in 0 ..< sl:
     let idx = cands[i].idx
-    ranked[i] = SearchHit(
-      idx: idx,
-      score: dotInt8(qI8, i8Corpus[idx]),
-      hamming: cands[i].dist
-    )
+    ranked[i] = makeInt8Hit(qI8, i8Corpus[idx], idx, cands[i].dist)
 
-  ranked.sort(proc(a, b: SearchHit): int =
-    result = cmp(b.score, a.score)
-    if result == 0:
-      result = cmp(a.hamming, b.hamming)
-      if result == 0:
-        result = cmp(a.idx, b.idx)
-  )
+  ranked.sort(compareSearchHits)
 
   result = ranked[0 ..< k]

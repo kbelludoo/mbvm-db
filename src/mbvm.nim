@@ -288,11 +288,8 @@ proc searchWithIvf(assoc: AssociativeData, qBin: Binary768, qI8: Int8Vec768,
   var stage2 = newSeq[SearchHit](sl)
   for i in 0 ..< sl:
     let idx = stage1[i].idx
-    stage2[i] = SearchHit(idx: idx, score: dotInt8(qI8, assoc.int8Embeddings[idx]), hamming: stage1[i].dist)
-  stage2.sort(proc(a, b: SearchHit): int =
-    result = cmp(b.score, a.score)
-    if result == 0: result = cmp(a.idx, b.idx)
-  )
+    stage2[i] = makeInt8Hit(qI8, assoc.int8Embeddings[idx], idx, stage1[i].dist)
+  stage2.sort(compareSearchHits)
   result = stage2[0 ..< min(topK, stage2.len)]
 
 proc runQuantBenchmark(targetDir: string) =
@@ -413,14 +410,17 @@ proc runQuantBenchmark(targetDir: string) =
   var r5 = 0.0; var t5 = newSeq[float64](qCount)
   for qi in 0 ..< qCount:
     let st = getMonoTime()
-    var arr = newSeq[tuple[s: int, idx: int]](n)
-    for j in 0 ..< n: arr[j] = (dotInt8(i8_768[qi], i8_768[j]), j)
-    arr.sort(proc(a, b: tuple[s: int, idx: int]): int = cmp(b.s, a.s))
+    var arr = newSeq[tuple[s: float64, idx: int]](n)
+    for j in 0 ..< n: arr[j] = (cosineInt8(i8_768[qi], i8_768[j]), j)
+    arr.sort(proc(a, b: tuple[s: float64, idx: int]): int =
+      result = cmp(b.s, a.s)
+      if result == 0: result = cmp(a.idx, b.idx)
+    )
     t5[qi] = (getMonoTime() - st).inNanoseconds.float64 / 1000.0
     var top = newSeq[int](k)
     for r in 0 ..< k: top[r] = arr[r].idx
     r5 += calcRecall(top, truth[qi])
-  report("INT8 768D", sizeof(Int8Vec768), r5, t5)
+  report("INT8 cosine 768D", sizeof(Int8Vec768), r5, t5)
 
   # 6. Hybrid Binary 96B -> top-100 rerank INT8 768B
   var r6 = 0.0; var t6 = newSeq[float64](qCount)
@@ -534,7 +534,8 @@ when isMainModule:
       if hit.idx < 0 or hit.idx >= symbols.len: continue
       let sym = symbols[hit.idx]
       let nodeId = hit.idx.int32
-      echo "  #", rank + 1, " [id=", sym.id, " score_i8=", hit.score, " ham96=", hit.hamming, "] ",
+      echo "  #", rank + 1, " [id=", sym.id, " cosine_i8=", formatFloat(hit.similarity, ffDecimal, 6),
+        " score_i8=", hit.score, " ham96=", hit.hamming, "] ",
         (if sym.pkg.len > 0: sym.pkg & "." else: ""), sym.name, " — ", sym.signature
 
       graph.callers(nodeId, callerBuf)
