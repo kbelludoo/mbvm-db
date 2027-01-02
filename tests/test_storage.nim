@@ -144,3 +144,65 @@ suite "MBVM8K2 Binary Container Tests":
     check f.sections.hasKey(SecEmbeddings.uint32)
     check f.sections.hasKey(SecTernary.uint32)
     check f.sections.hasKey(SecIVF.uint32)
+
+  test "Directory rejects truncated, duplicate and inconsistent sections":
+    let symbols = @[SymbolEntry(id: 0, name: "root", pkg: "fixture",
+                                kind: "proc", signature: "proc root()")]
+    let graph = initCSRGraph(1, newSeq[seq[GraphEdge]](1))
+    saveMbvm8k2(testDbPath, symbols, graph)
+    let original = readFile(testDbPath)
+    var header: Mbvm8k2Header
+    copyMem(addr header, unsafeAddr original[0], sizeof(header))
+    let dirOffset = header.directoryOffset.int
+
+    proc rejected(data: string) =
+      writeFile(testDbPath, data)
+      expect ValueError:
+        var opened = openMbvm8k2(testDbPath)
+        opened.close()
+
+    var truncated = original
+    truncated.setLen(truncated.len - 1)
+    rejected(truncated)
+
+    var first, second: SectionEntry
+    copyMem(addr first, unsafeAddr original[dirOffset], sizeof(first))
+    copyMem(addr second, unsafeAddr original[dirOffset + sizeof(first)], sizeof(second))
+    var duplicate = original
+    second.id = first.id
+    copyMem(addr duplicate[dirOffset + sizeof(first)], addr second, sizeof(second))
+    rejected(duplicate)
+
+    var overlap = original
+    var overlapping = second
+    overlapping.id = SecSymbols.uint32
+    overlapping.offset = first.offset
+    overlapping.length = first.length
+    copyMem(addr overlap[dirOffset + sizeof(first)], addr overlapping, sizeof(overlapping))
+    rejected(overlap)
+
+    var badDirectory = original
+    var invalidHeader = header
+    invalidHeader.sectionCount = high(uint32)
+    copyMem(addr badDirectory[0], addr invalidHeader, sizeof(invalidHeader))
+    rejected(badDirectory)
+
+    var outOfRange = original
+    var bad = first
+    bad.length = header.fileLength
+    copyMem(addr outOfRange[dirOffset], addr bad, sizeof(bad))
+    rejected(outOfRange)
+
+    var wrongCount = original
+    # Writer emits SecOutOffsets as the third entry, length=8, count=2.
+    let fixedPos = dirOffset + 2 * sizeof(SectionEntry)
+    copyMem(addr bad, unsafeAddr original[fixedPos], sizeof(bad))
+    check bad.id == SecOutOffsets.uint32
+    inc bad.itemCount
+    copyMem(addr wrongCount[fixedPos], addr bad, sizeof(bad))
+    rejected(wrongCount)
+
+    writeFile(testDbPath, original)
+    var valid = openMbvm8k2(testDbPath)
+    defer: valid.close()
+    check valid.sections.hasKey(SecOutOffsets.uint32)

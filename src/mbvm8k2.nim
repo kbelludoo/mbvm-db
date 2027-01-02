@@ -85,29 +85,80 @@ proc crc32c*(data: openArray[byte], initial: uint32 = 0): uint32 =
 
 # --- File Reading / MMAP ---
 
+proc validateSectionShape(entry: SectionEntry) =
+  ## Check lengths used by later allocations/copyMem before converting counts
+  ## to native integers. Variable-size records need their own parser checks.
+  var fixedWidth = 0'u64
+  var minWidth = 0'u64
+  if entry.id == SecStrings.uint32:
+    minWidth = 4
+  elif entry.id == SecSymbols.uint32:
+    minWidth = 24
+  elif entry.id == SecOutOffsets.uint32 or entry.id == SecInOffsets.uint32:
+    fixedWidth = 4
+  elif entry.id == SecOutEdges.uint32 or entry.id == SecInEdgeIds.uint32:
+    fixedWidth = 5
+  elif entry.id == SecHDC.uint32:
+    fixedWidth = sizeof(Hypervector).uint64
+  elif entry.id == SecEmbeddings.uint32:
+    fixedWidth = (sizeof(Binary768) + sizeof(Int8Vec768)).uint64
+  elif entry.id == SecIVF.uint32 and entry.length < 8:
+    raise newException(ValueError, "Seção IVF menor que o cabeçalho")
+  if fixedWidth > 0:
+    if entry.itemWidth.uint64 != fixedWidth or
+        entry.length mod fixedWidth != 0 or
+        entry.itemCount != entry.length div fixedWidth:
+      raise newException(ValueError, "Tamanho de seção fixa MBVM8K2 inválido")
+  if minWidth > 0 and entry.itemCount > entry.length div minWidth:
+    raise newException(ValueError, "Contagem de registros MBVM8K2 inválida")
+
 proc openMbvm8k2*(filePath: string): Mbvm8k2File =
   result.mf = memfiles.open(filePath, mode = fmRead)
-  if result.mf.size < HeaderSize:
+  try:
+    if result.mf.size < HeaderSize:
+      raise newException(IOError, "Arquivo menor que o cabeçalho MBVM8K2")
+
+    result.header = cast[ptr Mbvm8k2Header](result.mf.mem)
+    if result.header.magic != MagicMBVM8K2:
+      raise newException(ValueError, "Magic inválido no arquivo MBVM8K2")
+    if result.header.major != 2:
+      raise newException(ValueError, "Versão maior incompatível (esperado 2)")
+    let fileLen = result.mf.size.uint64
+    if result.header.headerSize != HeaderSize.uint32 or
+        result.header.fileLength != fileLen:
+      raise newException(ValueError, "Tamanho de cabeçalho/arquivo MBVM8K2 inválido")
+
+    let dirOffset = result.header.directoryOffset
+    let secCount = result.header.sectionCount.uint64
+    let entrySize = sizeof(SectionEntry).uint64
+    if dirOffset < HeaderSize.uint64 or dirOffset > fileLen or
+        dirOffset mod 8'u64 != 0 or
+        secCount > (fileLen - dirOffset) div entrySize:
+      raise newException(ValueError, "Diretório MBVM8K2 fora dos limites")
+    # v2.0/v2.1 currently have at most 11 known sections. Allow extensions,
+    # but bound the directory before allocation and pairwise overlap checks.
+    if secCount > 256'u64:
+      raise newException(ValueError, "Quantidade de seções MBVM8K2 excede o limite")
+
+    result.sections = initTable[uint32, SectionEntry]()
+    for i in 0 ..< secCount.int:
+      let pos = dirOffset + i.uint64 * entrySize
+      let entry = cast[ptr SectionEntry](cast[uint](result.mf.mem) + uint(pos))[]
+      if entry.offset < HeaderSize.uint64 or entry.offset > dirOffset or
+          entry.offset mod 8'u64 != 0 or entry.length > dirOffset - entry.offset:
+        raise newException(ValueError, "Seção MBVM8K2 fora dos limites")
+      if result.sections.hasKey(entry.id):
+        raise newException(ValueError, "Identificador de seção MBVM8K2 duplicado")
+      if entry.length > 0:
+        for prior in result.sections.values:
+          if prior.length > 0 and entry.offset < prior.offset + prior.length and
+              prior.offset < entry.offset + entry.length:
+            raise newException(ValueError, "Seções MBVM8K2 sobrepostas")
+      validateSectionShape(entry)
+      result.sections[entry.id] = entry
+  except CatchableError:
     result.mf.close()
-    raise newException(IOError, "Arquivo menor que o cabeçalho MBVM8K2")
-
-  result.header = cast[ptr Mbvm8k2Header](result.mf.mem)
-  if result.header.magic != MagicMBVM8K2:
-    result.mf.close()
-    raise newException(ValueError, "Magic inválido no arquivo MBVM8K2")
-
-  if result.header.major != 2:
-    result.mf.close()
-    raise newException(ValueError, "Versão maior incompatível (esperado 2)")
-
-  let dirOffset = result.header.directoryOffset.int
-  let secCount = result.header.sectionCount.int
-  let entrySize = sizeof(SectionEntry)
-
-  result.sections = initTable[uint32, SectionEntry]()
-  for i in 0 ..< secCount:
-    let entryPtr = cast[ptr SectionEntry](cast[uint](result.mf.mem) + uint(dirOffset + (i * entrySize)))
-    result.sections[entryPtr.id] = entryPtr[]
+    raise
 
 proc close*(f: var Mbvm8k2File) =
   if f.mf.mem != nil:
