@@ -1,10 +1,9 @@
-@GEMINI:SCANNER:3.0.0%lang=go%runtime=mbvm
+@GEMINI:SCANNER:3.0.0%lang=nim%runtime=mbvm
 
 ^scanner {
   scan_before_commit!
-  script[.\scan.ps1]!
-  hook[auto-scan.ps1 -OnCommit]!
-  generate_codebase_mbvm[go-tools mbvm .]!
+  script[nim check src/mbvm.nim]!
+  generate_codebase_mbvm[mbvm build src -o codebase.mbvm8k2]!
   no_verify_prohibited!
   bug_hunt!
   security_audit!

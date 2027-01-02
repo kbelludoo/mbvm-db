@@ -1,6 +1,7 @@
-# Dependencies
+# Dependencies & Caches
+nimcache/
 node_modules/
-bun.lockb
+.cache/
 
 # OS
 .DS_Store
@@ -14,12 +15,11 @@ Thumbs.db
 
 # Logs
 *.log
-npm-debug.log*
 
-# Build
+# Build & Binaries
 dist/
 build/
-.cache/
+*.exe
 
 # Temp
 tmp/
@@ -28,18 +28,21 @@ tmp/
 *.zip
 output/
 mbvm_neural_weights.bin
-kaggle-watcher-linux
 
 # Secrets / local env
 .env
 **/.env
 !.env.example
 
-kaggle_watcher.go
-push_to_kaggle.go
-kaggle-watcher.service
 *.key
 *.bin
-*.zip
+*.hdc
+tests/experiments/**/fixtures/*.hdc
 
-*.exe
+# bloqueados automaticamente (sensiveis/binarios)
+.agents/rules/token-saver.md
+.gemini/rules/token-saver.md
+
+# Índices gerados localmente; regenere depois de alterar o corpus.
+*.mbvm8k2
+/mbvm

@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>⚡ MBVM-DB — Dashboard de Treinamento Neural & Métricas</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <title>MBVM-DB — Motor de contexto em Nim</title>
+
+
+
   <style>
     :root {
       --bg: #090d16;
@@ -177,82 +177,66 @@
 <body>
   <div class="container">
     <header>
-      <div class="badge">⚡ MBVM-DB v3.2 • Neuro-Symbolic Engine</div>
-      <h1>Dashboard de Treinamento Neural & Métricas</h1>
-      <p class="subtitle">Acompanhamento contínuo do pipeline Kaggle Cloud (Tesla T4 GPU) e sentinela na VPS</p>
+      <div class="badge">MBVM-DB • Nim</div>
+      <h1>Motor de contexto para IA</h1>
+      <p class="subtitle">Indexação conservadora de código, grafos CSR e fatias contextualizadas de símbolos Nim.</p>
     </header>
 
     <div class="grid">
       <div class="card">
-        <div class="card-title">Símbolos no Grafo</div>
-        <div class="card-value">8.000</div>
-        <div class="card-sub">↑ Topologia CSR Completa</div>
+        <div class="card-title">Linguagem principal</div>
+        <div class="card-value">Nim</div>
+        <div class="card-sub">Implementação atual</div>
       </div>
       <div class="card">
-        <div class="card-title">Velocidade de Vetorização</div>
-        <div class="card-value">3.451/s</div>
-        <div class="card-sub">⚡ GPU Nvidia Tesla T4 FP16</div>
+        <div class="card-title">Hipervetores HDC</div>
+        <div class="card-value">8192</div>
+        <div class="card-sub">bits por vetor</div>
       </div>
       <div class="card">
-        <div class="card-title">Tamanho dos Pesos</div>
-        <div class="card-value">12.66 MB</div>
-        <div class="card-sub">📦 mbvm_neural_weights.bin</div>
+        <div class="card-title">Suítes principais</div>
+        <div class="card-value">8</div>
+        <div class="card-sub">Confira as execuções no GitHub Actions</div>
       </div>
       <div class="card">
-        <div class="card-title">Testes de Bugs Reais</div>
-        <div class="card-value">114 / 114</div>
-        <div class="card-sub">✓ 100% Passed (0.78s)</div>
+        <div class="card-title">Persistência</div>
+        <div class="card-value">8K2</div>
+        <div class="card-sub">Contêiner MBVM8K2 gerado localmente</div>
       </div>
     </div>
 
-    <div class="section-title">🚀 Pipeline de Treinamento e Sentinela</div>
+    <div class="section-title">Como funciona</div>
     <div class="pipeline-card">
-      <div class="pipeline-step">
-        <div class="step-icon">1</div>
-        <div class="step-content">
-          <h3>Compilação da Topologia de Código & Blast Radius</h3>
-          <p>Extração determinística das structs, interfaces, funções e chamadas de rede com predição de dependências transitivas.</p>
-          <span class="status-tag status-done">CONCLUÍDO • 8.000 NÓS</span>
-        </div>
-      </div>
-      <div class="pipeline-step">
-        <div class="step-icon">2</div>
-        <div class="step-content">
-          <h3>Treinamento Acelerado na Nuvem (Kaggle Cloud GPU)</h3>
-          <p>Execução disparada via API com modelo MiniLM em FP16 Tensor Cores. Link do Kernel: <a href="https://www.kaggle.com/code/kbelludoolord/mbvm-neural-brain-code-graph-blast-radius" target="_blank">mbvm-neural-brain-code-graph-blast-radius</a></p>
-          <span class="status-tag status-done">CONCLUÍDO • 2.3s DE GPU</span>
-        </div>
-      </div>
-      <div class="pipeline-step">
-        <div class="step-icon">3</div>
-        <div class="step-content">
-          <h3>Sentinela 24/7 na VPS (kaggle-watcher-linux)</h3>
-          <p>Daemon residente na VPS (IP: 129.153.157.17) consultando a API do Kaggle, capturando a finalização e baixando os pesos diretamente.</p>
-          <span class="status-tag status-done">OPERANDO • LOG SINCRONIZADO</span>
-        </div>
-      </div>
-      <div class="pipeline-step">
-        <div class="step-icon">4</div>
-        <div class="step-content">
-          <h3>Inferência Nativa em Assembly AVX2</h3>
-          <p>Execução local dos vetores usando instruções SIMD AVX2 em ~8 nanosegundos por produto escalar com 0 alocações de memória.</p>
-          <span class="status-tag status-done">ATIVO • 0 ALLOCS/OP</span>
-        </div>
-      </div>
+      <div class="pipeline-step"><div class="step-icon">1</div><div class="step-content">
+        <h3>Indexação conservadora</h3>
+        <p>Identifica declarações e chamadas em duas passagens; ambiguidades não criam arestas inventadas.</p>
+      </div></div>
+      <div class="pipeline-step"><div class="step-icon">2</div><div class="step-content">
+        <h3>Grafo CSR</h3>
+        <p>Representação compacta para consultar relações e construir fatias de contexto.</p>
+      </div></div>
+      <div class="pipeline-step"><div class="step-icon">3</div><div class="step-content">
+        <h3>Fatiamento por orçamento</h3>
+        <p>Recupera símbolos com teto estimado de tokens. A estimativa não representa um tokenizer exato.</p>
+      </div></div>
+      <div class="pipeline-step"><div class="step-icon">4</div><div class="step-content">
+        <h3>Contêiner local</h3>
+        <p>Persiste o índice. Use arquivos confiáveis gerados localmente; a validação de contêineres externos não é completa.</p>
+      </div></div>
     </div>
 
-    <div class="section-title">📄 Log do Sentinela na VPS (Tempo Real)</div>
+    <div class="section-title">Compilar e consultar</div>
     <div class="terminal-box">
-      <div class="terminal-header">SENTINEL LOG • /home/ubuntu/kaggle_monitor.log</div>
-[2026-10-24 02:47:25] 🚀 [KAGGLE WATCHER] Iniciando sentinela 24/7 na VPS para: mbvm-neural-brain-code-graph-blast-radius<br>
-[2026-10-24 02:47:26] ⚡ Kaggle Status: running<br>
-[2026-10-24 02:48:27] ⚡ Kaggle Status: complete<br>
-[2026-10-24 02:48:27] 🎉 TREINO CONCLUÍDO COM SUCESSO! Baixando resultados...<br>
-[2026-10-24 02:48:28] ✅ Pesos salvos em /home/ubuntu/mbvm_neural_output (12.66 MB, 8000 vetores neurais)
+      <div class="terminal-header">CLI Nim (Linux)</div>
+      nim c -d:release -o:mbvm src/mbvm.nim<br>
+      ./mbvm build src -o codebase.mbvm8k2<br>
+      ./mbvm slice-budget codebase.mbvm8k2 traverseBFS 200
     </div>
-
+    <p>Os índices são gerados a partir do corpus local. Este projeto não é uma fila transacional. Esta página descreve capacidades do código e não exibe monitoramento em tempo real.</p>
     <footer>
-      MBVM-DB Engine • Desenvolvido com Go 1.27 + Assembly AVX2 • Repositório: <a href="https://github.com/kbelludoo/mbvm-db" target="_blank">github.com/kbelludoo/mbvm-db</a>
+      <a href="https://github.com/kbelludoo/mbvm-db">Código e documentação</a> •
+      <a href="https://github.com/kbelludoo/mbvm-db/actions">Testes</a> •
+      <a href="https://github.com/kbelludoo/mbvm-db/tree/legacy/go">Histórico Go/Rust</a>
     </footer>
   </div>
 </body>
