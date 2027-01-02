@@ -77,3 +77,37 @@ suite "Multi-Precision Vector Quantization Tests":
     check hits.len == 5
     check hits[0].idx == target
     check hits[0].hamming == 0
+
+  test "INT8 rerank corrects independent per-vector scale":
+    var q, a, b: array[EmbDim, float32]
+    q[0] = 1.0
+    a[0] = 0.6
+    a[1] = sqrt(0.32'f32)
+    a[2] = a[1]
+    b[0] = 0.69
+    b[1] = sqrt(1.0'f32 - b[0] * b[0])
+    let qi = quantizeInt8(q)
+    let ai = quantizeInt8(a)
+    let bi = quantizeInt8(b)
+    check cosineFloat(q, b) > cosineFloat(q, a)
+    check dotInt8(qi, ai) > dotInt8(qi, bi)
+    check cosineInt8(qi, bi) > cosineInt8(qi, ai)
+    let hits = searchBinaryFilterInt8Rerank(
+      @[quantizeBinary768(a), quantizeBinary768(b)], @[ai, bi],
+      quantizeBinary768(q), qi, topK = 2, shortlistSize = 2)
+    check hits.len == 2
+    check hits[0].idx == 1
+    check hits[0].similarity > hits[1].similarity
+    check hits[0].score == dotInt8(qi, bi)
+
+  test "INT8 cosine zero and signed vectors":
+    var z, p, n: Int8Vec768
+    p[0] = 127
+    n[0] = -127
+    check cosineInt8(z, p) == 0.0
+    check cosineInt8(p, z) == 0.0
+    check abs(cosineInt8(p, p) - 1.0) < 1e-12
+    check abs(cosineInt8(p, n) + 1.0) < 1e-12
+    let first = makeInt8Hit(p, p, 2, 0)
+    let second = makeInt8Hit(p, p, 1, 0)
+    check compareSearchHits(first, second) > 0
