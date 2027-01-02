@@ -6,19 +6,30 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         mode: [debug, release]
     steps:
       - uses: actions/checkout@v4
-      - name: Setup Nim
-        uses: jasonriddle/setup-nim-action@v1
-        with:
-          nim-version: '2.4.4'
+      - name: Setup Nim 2.4.4 from verified official release
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/nim-2.4.4-linux_x64.tar.xz"
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 2 --max-time 120 \
+            https://nim-lang.org/download/nim-2.4.4-linux_x64.tar.xz -o "$archive"
+          echo "8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nim-2.4.4/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nim-2.4.4/bin/nim" --version
       - name: Compile CLI, run eight suites and smoke-test generated index
         shell: bash
         env:
