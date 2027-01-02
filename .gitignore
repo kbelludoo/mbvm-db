@@ -42,3 +42,7 @@ tests/experiments/**/fixtures/*.hdc
 # bloqueados automaticamente (sensiveis/binarios)
 .agents/rules/token-saver.md
 .gemini/rules/token-saver.md
+
+# Índices gerados localmente; regenere depois de alterar o corpus.
+*.mbvm8k2
+/mbvm
