@@ -99,8 +99,24 @@ proc dumpDatabase(filePath: string) =
     echo "  [ID ", id, "] ", name
     echo "    Offset: ", sec.offset, " | Tamanho: ", sec.length, " bytes | Itens: ", sec.itemCount, " | CRC32C: 0x", sec.crc32c.toHex(8)
 
-proc loadEngine(dbPath: string): SlicerEngine =
-  if dbPath.len > 0 and fileExists(dbPath):
+proc parseIntOrQuit(value, what: string): int =
+  ## Clear CLI error, no stack trace, for a non-numeric argument.
+  try:
+    parseInt(value)
+  except ValueError:
+    echo "Erro: ", what, " inválido: '", value, "' (esperado número inteiro)"
+    quit(1)
+
+proc loadEngine(dbPath: string, explicitDb: bool): SlicerEngine =
+  ## An explicitly requested database that does not exist is a hard
+  ## error: never fall back to ingesting local sources or a local DB,
+  ## which would answer from a different corpus than requested.
+  if explicitDb:
+    if not fileExists(dbPath):
+      echo "Erro: banco solicitado não encontrado: ", dbPath
+      quit(1)
+    buildEngineFromLoaded(loadMbvm8k2(dbPath))
+  elif dbPath.len > 0 and fileExists(dbPath):
     buildEngineFromLoaded(loadMbvm8k2(dbPath))
   else:
     ingestNimDirectory(if dirExists("src"): "src" else: ".")
@@ -165,21 +181,23 @@ when isMainModule:
       quit(1)
 
     var dbPath = ""
+    var explicitDb = false
     var symName = ""
     var depth = 2
 
     if args.len >= 3 and (args[1].endsWith(".mbvm8k2") or args[1].endsWith(".mbvmdb")):
       dbPath = args[1]
+      explicitDb = true
       symName = args[2]
-      if args.len >= 4: depth = parseInt(args[3])
+      if args.len >= 4: depth = parseIntOrQuit(args[3], "profundidade")
     else:
       symName = args[1]
-      if args.len >= 3: depth = parseInt(args[2])
+      if args.len >= 3: depth = parseIntOrQuit(args[2], "profundidade")
       if fileExists("codebase.mbvm8k2"):
         dbPath = "codebase.mbvm8k2"
 
     let t0 = getMonoTime()
-    let engine = loadEngine(dbPath)
+    let engine = loadEngine(dbPath, explicitDb)
     let res = engine.sliceResult(symName, maxDepth = depth)
     let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
     echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", res.symbols.len, " símbolos encontrados)"
@@ -192,39 +210,54 @@ when isMainModule:
       quit(1)
 
     var dbPath = ""
+    var explicitDb = false
     var symName = ""
     var budget = 400
 
     if args.len >= 3 and (args[1].endsWith(".mbvm8k2") or args[1].endsWith(".mbvmdb")):
       dbPath = args[1]
+      explicitDb = true
       symName = args[2]
-      if args.len >= 4: budget = parseInt(args[3])
+      if args.len >= 4: budget = parseIntOrQuit(args[3], "orçamento de tokens")
     else:
       symName = args[1]
-      if args.len >= 3: budget = parseInt(args[2])
+      if args.len >= 3: budget = parseIntOrQuit(args[2], "orçamento de tokens")
       if fileExists("codebase.mbvm8k2"):
         dbPath = "codebase.mbvm8k2"
 
+    if budget <= 0:
+      # Explicit budget <= 0 is an error, never unbounded. Unbounded
+      # slicing is the separate `slice` command.
+      echo "Erro: orçamento de tokens deve ser positivo (recebido ", budget,
+        "); para fatia sem teto use o comando slice"
+      quit(1)
+
     let t0 = getMonoTime()
-    let engine = loadEngine(dbPath)
-    let res = engine.sliceResult(symName, maxDepth = 3, tokenBudget = budget)
+    let engine = loadEngine(dbPath, explicitDb)
+    let res = engine.sliceBudgetResult(symName, budget)
     let elapsedMs = float((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
     echo "⚡ [MBVM-NIM] Símbolo '", symName, "' fatiado por orçamento (", budget, " tokens) em ", formatFloat(elapsedMs, ffDecimal, 4), " ms (", res.symbols.len, " símbolos)"
     echo formatSlice(res)
     if engine.findSymbolId(symName) == -1:
-      printCandidates(engine, symName)
+      # No unbudgeted candidate signatures inside a budgeted command:
+      # listing candidates is its own explicit, separately run command.
+      echo "  Raiz exata não encontrada/ambígua. Rode separadamente: ",
+        "mbvm candidates ",
+        (if explicitDb: dbPath & " " else: ""), symName
   of "candidates":
     if args.len < 2:
       echo "Uso: mbvm candidates [banco.mbvm8k2] <trecho>"
       quit(1)
     var dbPath = ""
+    var explicitDb = false
     var query = args[1]
     if args.len >= 3 and (args[1].endsWith(".mbvm8k2") or args[1].endsWith(".mbvmdb")):
       dbPath = args[1]
+      explicitDb = true
       query = args[2]
     elif fileExists("codebase.mbvm8k2"):
       dbPath = "codebase.mbvm8k2"
-    let engine = loadEngine(dbPath)
+    let engine = loadEngine(dbPath, explicitDb)
     let cands = engine.findFuzzyCandidates(query)
     echo "Candidatos fuzzy para '", query, "' (", cands.len,
       ", nenhum escolhido; use slice com nome exato/qualificado):"

@@ -108,6 +108,11 @@ proc sliceResult*(eng: SlicerEngine, targetSymbol: string,
   result.coverage = eng.coverage
   result.coverageKnown = eng.coverageKnown
   result.sourcesKnown = eng.sourcesKnown
+  if tokenBudget < 0:
+    # A negative explicit budget is never unbounded: empty, truncated.
+    # tokenBudget == 0 stays the internal unbounded slice() sentinel.
+    result.truncated = true
+    return
   let rootId = eng.findSymbolId(targetSymbol)
   if rootId == -1:
     result.truncated = tokenBudget > 0
@@ -134,8 +139,22 @@ proc sliceResult*(eng: SlicerEngine, targetSymbol: string,
 proc slice*(eng: SlicerEngine, targetSymbol: string, maxDepth: int = 2): seq[SymbolEntry] =
   eng.sliceResult(targetSymbol, maxDepth).symbols
 
+proc sliceBudgetResult*(eng: SlicerEngine, targetSymbol: string,
+                        tokenBudget: int): SliceResult =
+  ## Explicit-budget entry point: budget <= 0 is rejected as an empty,
+  ## truncated result, never silently unbounded. Unbounded slicing is
+  ## only slice()/sliceResult(tokenBudget = 0).
+  if tokenBudget <= 0:
+    result.budget = tokenBudget
+    result.coverage = eng.coverage
+    result.coverageKnown = eng.coverageKnown
+    result.sourcesKnown = eng.sourcesKnown
+    result.truncated = true
+    return
+  eng.sliceResult(targetSymbol, maxDepth = 3, tokenBudget = tokenBudget)
+
 proc sliceBudget*(eng: SlicerEngine, targetSymbol: string, tokenBudget: int = 400): seq[SymbolEntry] =
-  eng.sliceResult(targetSymbol, maxDepth = 3, tokenBudget = tokenBudget).symbols
+  eng.sliceBudgetResult(targetSymbol, tokenBudget).symbols
 
 proc coverageLabel(res: SliceResult): string =
   if res.coverageKnown:
