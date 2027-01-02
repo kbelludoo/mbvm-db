@@ -3,7 +3,7 @@
 ## is a clear error, budgeted slice prints no unbudgeted candidate
 ## signatures, and an explicitly requested missing database fails
 ## without falling back to local sources/DB. slice() stays unbounded.
-import std/[unittest, os, osproc, strutils]
+import std/[unittest, os, osproc, strutils, tempfiles]
 import ../src/csr, ../src/slice, ../src/mbvm8k2
 
 proc gateEngine(): SlicerEngine =
@@ -38,8 +38,8 @@ suite "MBVM budget gate API":
 
 suite "MBVM budget gate CLI":
   test "synthetic db positives and negatives":
-    let root = getTempDir() / "mbvm_cli_gate_test"
-    removeDir(root)
+    let root = createTempDir("mbvm_cli_gate_", "")
+    defer: removeDir(root)
     createDir(root / "fixture")
     writeFile(root / "fixture" / "a.nim",
       "proc helper*(x: int): int =\n  x + 1\n\n" &
@@ -88,8 +88,13 @@ suite "MBVM budget gate CLI":
     check r.code == 0
     check "candidates" in r.outp
     check "proc helper" notin r.outp
-    # negative: explicitly requested missing db, no local fallback
-    # (local.mbvm8k2 and fixture sources exist in cwd on purpose)
+    # An implicit default database is present and works; explicitly naming
+    # a missing DB must fail, never silently use this other corpus.
+    copyFile(db, root / "codebase.mbvm8k2")
+    r = run("slice root 2")
+    check r.code == 0
+    check "proc root" in r.outp
+    # Negative: explicitly requested missing db, no local fallback.
     for cmd in ["slice missing.mbvm8k2 root 2",
                 "slice-budget missing.mbvm8k2 root 400",
                 "candidates missing.mbvm8k2 root"]:
@@ -97,4 +102,3 @@ suite "MBVM budget gate CLI":
       check r.code != 0
       check "não encontrado" in r.outp
       check "proc root" notin r.outp
-    removeDir(root)
